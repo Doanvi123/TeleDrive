@@ -324,6 +324,12 @@
     <string name="files">Tệp</string>
     <string name="files_add_files">Tải tệp lên</string>
     <string name="files_add_folder">Tải thư mục lên</string>
+    <string name="files_add_channel">Thêm kênh</string>
+    <string name="files_add_channel_hint">@username, t.me/... hoặc ID kênh</string>
+    <string name="files_add_channel_private">Kênh riêng tư</string>
+    <string name="files_add_channel_empty">Không tìm thấy kênh nào</string>
+    <string name="files_adding_channel">Đang thêm kênh…</string>
+    <string name="files_channel_added">Đã thêm kênh “%1$s”</string>
     <string name="files_archive">Lưu trữ</string>
     <string name="files_back_import_appear">Tệp bạn sao lưu hoặc nhập sẽ xuất hiện ở đây.</string>
     <string name="files_copy">Sao chép đến…</string>

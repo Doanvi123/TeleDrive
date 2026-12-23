@@ -5,6 +5,7 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.DriveKeys
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
+import com.drdisagree.teledrive.core.files.FileNameUtils
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.NoteStore
 import com.drdisagree.teledrive.core.media.CaptureTime
@@ -23,8 +24,10 @@ import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.data.local.database.inImmediateTransaction
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FilePartEntity
+import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.remote.telegram.ExtraFields
 import com.drdisagree.teledrive.data.remote.telegram.IndexSnapshotFile
+import com.drdisagree.teledrive.data.remote.telegram.LinkedChannelMeta
 import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.data.remote.telegram.RemoteFileManifest
 import com.drdisagree.teledrive.data.remote.telegram.RemoteFolderState
@@ -170,7 +173,9 @@ class SyncRepositoryImpl(
         val mappedBeforeScan = if (incremental) {
             emptyMap()
         } else {
-            fileDao.filesWithRemote().associate { it.id to it.messageId }
+            fileDao.filesWithRemote()
+                .filterNot { LinkedChannelMeta.isLinked(it.manifestExtra) }
+                .associate { it.id to it.messageId }
         }
 
         val folderCache = mutableMapOf<String, String?>()
@@ -243,6 +248,7 @@ class SyncRepositoryImpl(
 
             if (reachedKnown) {
                 if (captionRepairsQueued.size > repairsBefore) publishScheduler.kick()
+                val linked = syncLinkedFolders(chatId, incremental = true, quiet = quiet)
                 return finishSync(
                     chatId,
                     seenMessageIds,
@@ -251,7 +257,7 @@ class SyncRepositoryImpl(
                     updated,
                     locked,
                     partial = true
-                )
+                ).plus(linked)
             }
 
             if (page.nextFromMessageId == 0L) {
@@ -281,7 +287,238 @@ class SyncRepositoryImpl(
                 .onFailure { SafeLog.w(TAG, "Index snapshot refresh failed", it) }
         }
 
-        return result
+        val linked = syncLinkedFolders(chatId, incremental = incremental, quiet = quiet)
+        return result.plus(linked)
+    }
+
+    override suspend fun syncLinkedChannel(folderId: String): AppResult<SyncStats> =
+        syncMutex.withLock {
+            val folder = folderDao.byId(folderId)
+                ?: return@withLock AppResult.Failure(AppError.NotFound)
+            if (folder.trashedAt != null || !LinkedChannelMeta.isLinked(folder.extra)) {
+                return@withLock AppResult.Failure(AppError.NotFound)
+            }
+
+            try {
+                AppResult.Success(syncLinkedFolder(folder, incremental = false, quiet = true))
+            } catch (e: TelegramException) {
+                AppResult.Failure(
+                    if (e.isRateLimit) AppError.RateLimited(e.retryAfterSeconds ?: 0)
+                    else AppError.TelegramError(e.code, e.message)
+                )
+            }
+        }
+
+    private suspend fun syncLinkedFolders(
+        chatId: Long,
+        incremental: Boolean,
+        quiet: Boolean
+    ): SyncStats {
+        val linkedFolders = folderDao.allFolders(chatId).filter { folder ->
+            folder.trashedAt == null && LinkedChannelMeta.isLinked(folder.extra)
+        }
+        if (linkedFolders.isEmpty()) return SyncStats(0, 0, 0)
+
+        var inserted = 0
+        var updated = 0
+        var detached = 0
+        for (folder in linkedFolders) {
+            val stats = runCatching { syncLinkedFolder(folder, incremental, quiet) }
+                .onFailure { SafeLog.w(TAG, "Linked channel sync failed for folder ${folder.id}", it) }
+                .getOrNull() ?: continue
+            inserted += stats.inserted
+            updated += stats.updated
+            detached += stats.detachedFromRemote
+        }
+
+        return SyncStats(inserted, updated, detached)
+    }
+
+    private suspend fun syncLinkedFolder(
+        folder: FolderEntity,
+        incremental: Boolean,
+        quiet: Boolean
+    ): SyncStats {
+        val sourceChatId = LinkedChannelMeta.sourceChatIdOf(folder.extra)
+            ?: return SyncStats(0, 0, 0)
+        val activeChatId = folder.chatId ?: activeChannel.id() ?: return SyncStats(0, 0, 0)
+
+        val existingByMessage = fileDao.filesWithRemote()
+            .filter { entity ->
+                entity.chatId == activeChatId &&
+                        LinkedChannelMeta.sourceChatIdOf(entity.manifestExtra) == sourceChatId
+            }
+            .associateBy { it.messageId }
+
+        val seenMessageIds = mutableSetOf<Long>()
+        var inserted = 0
+        var updated = 0
+        var fromMessageId = 0L
+        var pages = 0
+        var reachedEnd = false
+
+        while (pages++ < MAX_PAGES) {
+            val page = try {
+                telegramClient.fetchDocuments(sourceChatId, fromMessageId, PAGE_SIZE)
+            } catch (e: TelegramException) {
+                if (e.isRateLimit) {
+                    delay((((e.retryAfterSeconds ?: 5) + 1) * 1000L).milliseconds)
+                    continue
+                }
+                throw e
+            }
+
+            if (page.documents.isEmpty() && page.nextFromMessageId == 0L) {
+                reachedEnd = true
+                break
+            }
+
+            var reachedKnown = false
+            database.inImmediateTransaction {
+                for (document in page.documents) {
+                    seenMessageIds.add(document.messageId)
+                    val existing = existingByMessage[document.messageId]
+                    if (incremental && existing != null && existing.remoteUniqueId == document.uniqueFileId) {
+                        reachedKnown = true
+                        break
+                    }
+
+                    when (reconcileLinked(document, folder.id, activeChatId, sourceChatId, existing)) {
+                        ReconcileResult.INSERTED -> {
+                            inserted++
+                            if (!quiet) _indexedSoFar.update { it + 1 }
+                        }
+
+                        ReconcileResult.UPDATED -> updated++
+                        ReconcileResult.UNCHANGED -> Unit
+                    }
+                }
+            }
+
+            if (reachedKnown) break
+
+            if (page.nextFromMessageId == 0L || page.nextFromMessageId == fromMessageId) {
+                reachedEnd = true
+                break
+            }
+
+            fromMessageId = page.nextFromMessageId
+        }
+
+        val detached = if (!incremental && reachedEnd) {
+            val stale = existingByMessage.values.filter { entity ->
+                val messageId = entity.messageId
+                messageId != null && messageId !in seenMessageIds
+            }
+            detach(stale)
+        } else {
+            0
+        }
+
+        SafeLog.d(TAG, "Linked sync folder=${folder.id}: +$inserted ~$updated -$detached")
+        return SyncStats(inserted, updated, detached)
+    }
+
+    private suspend fun reconcileLinked(
+        document: RemoteDocument,
+        folderId: String,
+        activeChatId: Long,
+        sourceChatId: Long,
+        existing: FileEntity?
+    ): ReconcileResult {
+        val rawName = document.fileName.ifBlank { defaultLinkedName(document) }
+        val name = existing?.name ?: FileNameUtils.sanitize(rawName)
+        val mime = MimeTypes.effective(document.mimeType, name)
+        val now = System.currentTimeMillis()
+        val sentAt = (document.dateSeconds * 1000L).takeIf { it > 0 }
+
+        val entity = FileEntity(
+            id = existing?.id ?: linkedFileId(sourceChatId, document.messageId),
+            folderId = if (existing?.trashedAt != null) null else (existing?.folderId ?: folderId),
+            name = name,
+            sizeBytes = document.sizeBytes,
+            mimeType = mime,
+            category = FileCategory.fromMimeType(mime, name),
+            localPath = existing?.localPath,
+            contentHash = existing?.contentHash,
+            chatId = activeChatId,
+            messageId = document.messageId,
+            remoteFileId = document.remoteFileId,
+            remoteUniqueId = document.uniqueFileId,
+            backupState = BackupState.BACKED_UP,
+            isHidden = existing?.isHidden ?: false,
+            isArchived = existing?.isArchived ?: false,
+            isFavorite = existing?.isFavorite ?: false,
+            isAvailableOffline = existing?.isAvailableOffline == true,
+            isEncrypted = false,
+            width = existing?.width,
+            height = existing?.height,
+            durationMs = existing?.durationMs,
+            trashedAt = existing?.trashedAt,
+            preTrashFolderId = existing?.preTrashFolderId,
+            pendingPublish = false,
+            createdAt = existing?.createdAt ?: CaptureTime.plausible(sentAt, now) ?: now,
+            modifiedAt = existing?.modifiedAt ?: sentAt ?: now,
+            addedAt = listOfNotNull(existing?.addedAt, sentAt).minOrNull() ?: now,
+            partCount = 0,
+            iconFileId = existing?.iconFileId,
+            manifestExtra = LinkedChannelMeta.withSourceChatId(existing?.manifestExtra, sourceChatId),
+            remoteBase = existing?.remoteBase
+        )
+
+        return when {
+            existing == null -> {
+                fileDao.upsert(entity)
+                ReconcileResult.INSERTED
+            }
+
+            existing != entity.keepingRemoteIdOf(existing) -> {
+                fileDao.upsert(entity)
+                ReconcileResult.UPDATED
+            }
+
+            else -> {
+                val liveId = entity.remoteFileId
+                if (liveId != null && liveId != existing.remoteFileId) {
+                    fileDao.setRemoteFileId(existing.id, liveId)
+                }
+
+                ReconcileResult.UNCHANGED
+            }
+        }
+    }
+
+    private fun linkedFileId(sourceChatId: Long, messageId: Long): String =
+        UUID.nameUUIDFromBytes("linked:$sourceChatId:$messageId".toByteArray(Charsets.UTF_8)).toString()
+
+    private fun defaultLinkedName(document: RemoteDocument): String {
+        val mime = document.mimeType.lowercase()
+        val ext = when {
+            mime.startsWith("image/") -> "jpg"
+            mime.startsWith("video/") -> "mp4"
+            mime.startsWith("audio/") -> if (mime.contains("ogg")) "ogg" else "mp3"
+            else -> ""
+        }
+        val prefix = when {
+            mime.startsWith("image/") -> "photo"
+            mime.startsWith("video/") -> "video"
+            mime.startsWith("audio/") -> "audio"
+            else -> "file"
+        }
+
+        return if (ext.isEmpty()) "$prefix-${document.messageId}" else "${prefix}_${document.messageId}.$ext"
+    }
+
+    private fun AppResult<SyncStats>.plus(other: SyncStats): AppResult<SyncStats> = when (this) {
+        is AppResult.Success -> AppResult.Success(
+            value.copy(
+                inserted = value.inserted + other.inserted,
+                updated = value.updated + other.updated,
+                detachedFromRemote = value.detachedFromRemote + other.detachedFromRemote
+            )
+        )
+
+        is AppResult.Failure -> this
     }
 
     private suspend fun applySnapshot(chatId: Long, quiet: Boolean): Int {
@@ -334,7 +571,9 @@ class SyncRepositoryImpl(
         if (!partial) {
             val stale = fileDao.filesWithRemote().filter { entity ->
                 val messageId = entity.messageId
-                messageId != null && entity.chatId == chatId && messageId !in seenMessageIds &&
+                messageId != null && entity.chatId == chatId &&
+                        !LinkedChannelMeta.isLinked(entity.manifestExtra) &&
+                        messageId !in seenMessageIds &&
                         mappedBeforeScan[entity.id] == messageId
             }
             detached = detach(stale)
@@ -427,7 +666,13 @@ class SyncRepositoryImpl(
 
             val gone = deleted - pendingDeletes
             if (gone.isNotEmpty()) {
-                detach(fileDao.filesWithRemote().filter { it.chatId == chatId && it.messageId in gone })
+                detach(
+                    fileDao.filesWithRemote().filter {
+                        it.chatId == chatId &&
+                                !LinkedChannelMeta.isLinked(it.manifestExtra) &&
+                                it.messageId in gone
+                    }
+                )
             }
         } catch (e: TelegramException) {
             SafeLog.w(TAG, "Applying remote changes failed: ${e.code}")
@@ -502,7 +747,9 @@ class SyncRepositoryImpl(
         val byMessage = if (uniqueIds.isEmpty()) {
             emptyMap()
         } else {
-            fileDao.byRemoteUniqueIds(uniqueIds).associateBy { it.chatId to it.messageId }
+            fileDao.byRemoteUniqueIds(uniqueIds)
+                .filterNot { LinkedChannelMeta.isLinked(it.manifestExtra) }
+                .associateBy { it.chatId to it.messageId }
         }
 
         val parts = if (fileIds.isEmpty()) emptyList() else filePartDao.partsOfAll(fileIds)

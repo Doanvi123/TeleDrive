@@ -231,6 +231,7 @@ fun FilesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreateFolder by remember { mutableStateOf(false) }
+    var showAddChannel by remember { mutableStateOf(false) }
     var confirmDeleteLocal by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
@@ -581,6 +582,10 @@ fun FilesScreen(
         fabBinding.lift = snackbarHeight + barLift
         fabBinding.onAddFiles = onPickUploads
         fabBinding.onAddFolder = onPickUploadFolder
+        fabBinding.onAddChannel = {
+            showAddChannel = true
+            viewModel.loadAvailableChannels()
+        }
         fabBinding.onNewNote = { onNewNote(state.folderId) }
     }
 
@@ -1068,6 +1073,25 @@ fun FilesScreen(
                 viewModel.createFolder(it)
             },
             onDismiss = { showCreateFolder = false }
+        )
+    }
+
+    if (showAddChannel) {
+        val availableChannels by viewModel.availableChannels.collectAsStateWithLifecycle()
+        val loadingChannels by viewModel.loadingChannels.collectAsStateWithLifecycle()
+
+        AddChannelDialog(
+            channels = availableChannels,
+            loading = loadingChannels,
+            onSelectChannel = { channel ->
+                showAddChannel = false
+                viewModel.addChannel(channel)
+            },
+            onAddByQuery = { query ->
+                showAddChannel = false
+                viewModel.addChannelByQuery(query)
+            },
+            onDismiss = { showAddChannel = false }
         )
     }
 

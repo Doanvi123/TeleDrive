@@ -21,6 +21,7 @@ import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderTombstoneEntity
 import com.drdisagree.teledrive.data.local.entity.PendingDeleteEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
+import com.drdisagree.teledrive.data.remote.telegram.LinkedChannelMeta
 import com.drdisagree.teledrive.domain.model.TrashItem
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
@@ -205,16 +206,17 @@ class TrashRepositoryImpl(
         transferRepository.cancelForFiles(ids)
         val entities = ids.chunked(SQL_BATCH).flatMap { fileDao.byIds(it) }
 
+        val ownedEntities = entities.filterNot { LinkedChannelMeta.isLinked(it.manifestExtra) }
         val parts = ids.chunked(SQL_BATCH).flatMap { filePartDao.partsOfAll(it) }
-        val sharedIcons = iconsKeptElsewhere(entities)
+        val sharedIcons = iconsKeptElsewhere(ownedEntities)
         val remoteByChat = (
-                entities
+                ownedEntities
                     .filter { it.chatId != null && it.messageId != null }
                     .map { it.chatId!! to it.messageId!! } +
                         parts
                             .filter { it.chatId != null && it.messageId != null }
                             .map { it.chatId!! to it.messageId!! } +
-                        entities
+                        ownedEntities
                             .filter { it.chatId != null && it.iconFileId != null }
                             .filter { it.iconFileId !in sharedIcons }
                             .mapNotNull { entity ->

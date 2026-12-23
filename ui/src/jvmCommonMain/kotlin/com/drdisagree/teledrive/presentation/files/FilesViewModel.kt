@@ -19,8 +19,10 @@ import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.model.TelegramChannel
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.LinkedChannelRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -38,6 +40,8 @@ import com.drdisagree.teledrive.presentation.components.zoomedIn
 import com.drdisagree.teledrive.presentation.components.zoomedOut
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_adding_channel
+import com.drdisagree.teledrive.resources.files_channel_added
 import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
 import com.drdisagree.teledrive.resources.files_cut_count
@@ -108,7 +112,8 @@ class FilesViewModel(
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
     private val notices: UserNotices,
-    private val mergedFolders: MergedFolders
+    private val mergedFolders: MergedFolders,
+    private val linkedChannelRepository: LinkedChannelRepository
 ) : ViewModel() {
 
     private val folderId: String? = savedStateHandle.toRoute<Route.Files>().folderId
@@ -148,14 +153,92 @@ class FilesViewModel(
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
+    private val _availableChannels = MutableStateFlow<List<TelegramChannel>>(emptyList())
+    val availableChannels: StateFlow<List<TelegramChannel>> = _availableChannels.asStateFlow()
+
+    private val _loadingChannels = MutableStateFlow(false)
+    val loadingChannels: StateFlow<Boolean> = _loadingChannels.asStateFlow()
+
+    fun loadAvailableChannels() {
+        if (_loadingChannels.value) return
+        _loadingChannels.update { true }
+
+        viewModelScope.launch {
+            when (val result = linkedChannelRepository.listChannels()) {
+                is AppResult.Success -> _availableChannels.value = result.value
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+            _loadingChannels.update { false }
+        }
+    }
+
+    fun addChannel(channel: TelegramChannel) {
+        if (_working.value != null) return
+        _working.value = UiText.Resource(Res.string.files_adding_channel)
+
+        viewModelScope.launch {
+            val linked = linkedChannelRepository.linkChannel(folderId, channel)
+            _working.value = null
+            onChannelLinked(linked)
+        }
+    }
+
+    fun addChannelByQuery(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || _working.value != null) return
+        _working.value = UiText.Resource(Res.string.files_adding_channel)
+
+        viewModelScope.launch {
+            val linked = when (val resolved = linkedChannelRepository.resolveChannel(trimmed)) {
+                is AppResult.Success -> linkedChannelRepository.linkChannel(folderId, resolved.value)
+                is AppResult.Failure -> resolved
+            }
+            _working.value = null
+            onChannelLinked(linked)
+        }
+    }
+
+    private fun onChannelLinked(result: AppResult<DriveFolder>) {
+        when (result) {
+            is AppResult.Success -> {
+                _messages.tryEmit(UiText.Resource(Res.string.files_channel_added, result.value.name))
+                importScope.launch {
+                    when (val synced = syncRepository.syncLinkedChannel(result.value.id)) {
+                        is AppResult.Success -> {
+                            val stats = synced.value
+                            if (stats.inserted > 0 || stats.updated > 0) {
+                                _messages.tryEmit(
+                                    UiText.Resource(
+                                        Res.string.files_sync_result,
+                                        stats.inserted,
+                                        stats.updated
+                                    )
+                                )
+                            }
+                        }
+
+                        is AppResult.Failure -> _messages.tryEmit(synced.error.toUiText())
+                    }
+                }
+            }
+
+            is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+        }
+    }
+
     fun refresh() {
         if (_refreshing.value) return
         _refreshing.update { true }
 
         viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
+            val result = if (folderId != null && linkedChannelRepository.isLinkedChannelFolder(folderId)) {
+                syncRepository.syncLinkedChannel(folderId)
+            } else {
+                syncRepository.fullResync()
+            }
 
-            when (val result = syncRepository.fullResync()) {
+            when (result) {
                 is AppResult.Success -> {
                     val stats = result.value
                     if (stats.inserted > 0 || stats.updated > 0) {

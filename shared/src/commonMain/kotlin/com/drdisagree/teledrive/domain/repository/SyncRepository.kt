@@ -30,4 +30,7 @@ interface SyncRepository {
 
     /** Runs until canceled, while the app is in the foreground. */
     suspend fun followRemoteChanges()
+
+    /** Syncs files from a Telegram channel linked to [folderId]. */
+    suspend fun syncLinkedChannel(folderId: String): AppResult<SyncStats>
 }

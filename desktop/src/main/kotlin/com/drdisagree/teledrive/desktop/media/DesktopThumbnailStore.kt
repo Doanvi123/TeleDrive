@@ -16,6 +16,7 @@ import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.ThumbnailDao
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.ThumbnailEntity
+import com.drdisagree.teledrive.data.remote.telegram.LinkedChannelMeta
 import com.drdisagree.teledrive.desktop.media.player.VlcFrameGrabber
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -331,7 +332,9 @@ class DesktopThumbnailStore(
     }
 
     private suspend fun fetchRemoteThumbnail(entity: FileEntity): ByteArray? {
-        val chatId = entity.chatId ?: return null
+        val chatId = LinkedChannelMeta.sourceChatIdOf(entity.manifestExtra)
+            ?: entity.chatId
+            ?: return null
         val messageId = entity.messageId ?: return null
 
         if (MimeTypes.isText(entity.mimeType) &&

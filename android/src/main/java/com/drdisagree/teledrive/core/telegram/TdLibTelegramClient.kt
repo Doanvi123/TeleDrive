@@ -9,6 +9,7 @@ import com.drdisagree.teledrive.BuildConfig
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.domain.model.Country
 import com.drdisagree.teledrive.domain.model.LinkMetadata
+import com.drdisagree.teledrive.domain.model.TelegramChannel
 import java.util.concurrent.ConcurrentHashMap
 import java.io.File
 import java.util.Locale
@@ -738,6 +739,92 @@ class TdLibTelegramClient(
             }
     }
 
+    override suspend fun listChannels(): List<TelegramChannel> {
+        awaitAuthorized()
+
+        val candidates = LinkedHashSet<Long>()
+        for (chatList in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
+            loadEveryChat(chatList)
+            runCatching { send(TdApi.GetChats(chatList, CHAT_LIST_LIMIT)) }
+                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        }
+
+        return candidates.mapNotNull { chatId ->
+            runCatching {
+                val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+                val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
+                if (!type.isChannel) return@runCatching null
+
+                val supergroup = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId))
+                if (supergroup.status is TdApi.ChatMemberStatusLeft ||
+                    supergroup.status is TdApi.ChatMemberStatusBanned
+                ) {
+                    return@runCatching null
+                }
+                if (isDriveTitle(chat.title) && hasStorageMarker(type.supergroupId)) {
+                    return@runCatching null
+                }
+
+                toTelegramChannel(chat, supergroup)
+            }.getOrNull()
+        }.sortedBy { it.title.lowercase() }
+    }
+
+    override suspend fun resolveChannel(query: String): TelegramChannel {
+        awaitAuthorized()
+        val parsed = ChannelQueryParser.parse(query)
+            ?: throw TelegramException(400, "Invalid channel link, username, or ID")
+
+        val chat = when (parsed) {
+            is ChannelQuery.Username -> send<TdApi.Chat>(TdApi.SearchPublicChat(parsed.username))
+
+            is ChannelQuery.ChatId -> try {
+                send<TdApi.Chat>(TdApi.GetChat(parsed.chatId))
+            } catch (e: TelegramException) {
+                val supergroupId = ChannelQueryParser.supergroupIdFromChatId(parsed.chatId)
+                    ?: throw e
+                send<TdApi.Chat>(TdApi.CreateSupergroupChat(supergroupId, false))
+            }
+
+            is ChannelQuery.SupergroupId -> {
+                val chatId = ChannelQueryParser.chatIdFromSupergroupId(parsed.supergroupId)
+                try {
+                    send<TdApi.Chat>(TdApi.GetChat(chatId))
+                } catch (_: TelegramException) {
+                    send<TdApi.Chat>(TdApi.CreateSupergroupChat(parsed.supergroupId, false))
+                }
+            }
+
+            is ChannelQuery.InviteLink -> {
+                val info = send<TdApi.ChatInviteLinkInfo>(TdApi.CheckChatInviteLink(parsed.url))
+                if (info.chatId == 0L) {
+                    throw TelegramException(400, "Join this channel in Telegram first")
+                }
+                send<TdApi.Chat>(TdApi.GetChat(info.chatId))
+            }
+        }
+
+        val type = chat.type as? TdApi.ChatTypeSupergroup
+            ?: throw TelegramException(400, "Target chat is not a channel")
+        if (!type.isChannel) {
+            throw TelegramException(400, "Target chat is not a channel")
+        }
+
+        val supergroup = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId))
+        return toTelegramChannel(chat, supergroup)
+    }
+
+    private fun toTelegramChannel(chat: TdApi.Chat, supergroup: TdApi.Supergroup): TelegramChannel {
+        val username = supergroup.usernames?.editableUsername?.takeIf { it.isNotEmpty() }
+            ?: supergroup.usernames?.activeUsernames?.firstOrNull()
+        return TelegramChannel(
+            chatId = chat.id,
+            title = chat.title,
+            username = username,
+            photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() }
+        )
+    }
+
     private suspend fun validateCandidates(candidates: Set<Long>): List<StorageChannel> =
         candidates.mapNotNull { chatId ->
             runCatching {
@@ -1171,14 +1258,26 @@ class TdLibTelegramClient(
         return content.miniThumbnailData()
     }
 
-    private suspend fun remoteFile(remoteFileId: String): TdApi.File = try {
-        send(TdApi.GetRemoteFile(remoteFileId, TdApi.FileTypeDocument()))
-    } catch (documentFailure: TelegramException) {
-        try {
-            send(TdApi.GetRemoteFile(remoteFileId, TdApi.FileTypePhoto()))
-        } catch (_: TelegramException) {
-            throw documentFailure
+    private suspend fun remoteFile(remoteFileId: String): TdApi.File {
+        val types = listOf<TdApi.FileType?>(
+            TdApi.FileTypeDocument(),
+            null,
+            TdApi.FileTypePhoto(),
+            TdApi.FileTypeVideo(),
+            TdApi.FileTypeAudio(),
+            TdApi.FileTypeAnimation(),
+            TdApi.FileTypeVoiceNote()
+        )
+        var firstError: TelegramException? = null
+        for (type in types) {
+            try {
+                return send(TdApi.GetRemoteFile(remoteFileId, type))
+            } catch (e: TelegramException) {
+                if (firstError == null) firstError = e
+            }
         }
+
+        throw firstError ?: TelegramException(400, "Could not resolve remote file")
     }
 
     override suspend fun resolveFile(remoteFileId: String): TelegramFileInfo =
@@ -1399,18 +1498,37 @@ class TdLibTelegramClient(
 
         is TdApi.MessageAudio -> remoteDocument(
             file = body.audio.audio,
-            fileName = body.audio.fileName,
-            mimeType = body.audio.mimeType,
+            fileName = body.audio.fileName.orEmpty().ifBlank {
+                body.audio.title.orEmpty().takeIf { it.isNotBlank() }?.let { "$it.mp3" }
+                    ?: "audio_$id.mp3"
+            },
+            mimeType = body.audio.mimeType.orEmpty().ifBlank { "audio/mpeg" },
             caption = body.caption?.text.orEmpty(),
             miniThumbnail = body.audio.albumCoverMinithumbnail?.data
         )
 
         is TdApi.MessageVideo -> remoteDocument(
             file = body.video.video,
-            fileName = body.video.fileName,
-            mimeType = body.video.mimeType,
+            fileName = body.video.fileName.orEmpty().ifBlank { "video_$id.mp4" },
+            mimeType = body.video.mimeType.orEmpty().ifBlank { "video/mp4" },
             caption = body.caption?.text.orEmpty(),
             miniThumbnail = body.video.minithumbnail?.data
+        )
+
+        is TdApi.MessageAnimation -> remoteDocument(
+            file = body.animation.animation,
+            fileName = body.animation.fileName.orEmpty().ifBlank { "animation_$id.mp4" },
+            mimeType = body.animation.mimeType.orEmpty().ifBlank { "video/mp4" },
+            caption = body.caption?.text.orEmpty(),
+            miniThumbnail = body.animation.minithumbnail?.data
+        )
+
+        is TdApi.MessageVoiceNote -> remoteDocument(
+            file = body.voiceNote.voice,
+            fileName = "voice_$id.ogg",
+            mimeType = body.voiceNote.mimeType.orEmpty().ifBlank { "audio/ogg" },
+            caption = body.caption?.text.orEmpty(),
+            miniThumbnail = null
         )
 
         is TdApi.MessagePhoto -> body.photo.sizes.maxByOrNull { it.photo.size }?.let { size ->
@@ -1443,7 +1561,7 @@ class TdLibTelegramClient(
             uniqueFileId = remote.uniqueId,
             fileName = fileName,
             mimeType = mimeType,
-            sizeBytes = file.size,
+            sizeBytes = file.size.takeIf { it > 0 } ?: file.expectedSize,
             caption = caption,
             dateSeconds = date,
             miniThumbnail = miniThumbnail

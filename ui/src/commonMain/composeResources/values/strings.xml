@@ -346,6 +346,12 @@
     <string name="files">Files</string>
     <string name="files_add_files">Upload files</string>
     <string name="files_add_folder">Upload folder</string>
+    <string name="files_add_channel">Add channel</string>
+    <string name="files_add_channel_hint">@username, t.me/... or channel ID</string>
+    <string name="files_add_channel_private">Private channel</string>
+    <string name="files_add_channel_empty">No channels found</string>
+    <string name="files_adding_channel">Adding channel…</string>
+    <string name="files_channel_added">Added channel “%1$s”</string>
     <string name="files_archive">Archive</string>
     <string name="files_back_import_appear">Files you back up or import appear here.</string>
     <string name="files_copy">Copy to…</string>

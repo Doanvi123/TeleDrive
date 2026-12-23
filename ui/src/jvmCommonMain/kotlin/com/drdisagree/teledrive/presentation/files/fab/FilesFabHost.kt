@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.EditNote
@@ -44,6 +45,7 @@ import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.components.IconTooltip
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_add
+import com.drdisagree.teledrive.resources.files_add_channel
 import com.drdisagree.teledrive.resources.files_add_files
 import com.drdisagree.teledrive.resources.files_add_folder
 import com.drdisagree.teledrive.resources.note_new
@@ -132,6 +134,15 @@ internal fun FilesFabHost(
                     },
                     icon = { Icon(Icons.Filled.DriveFolderUpload, contentDescription = null) },
                     text = { Text(stringResource(Res.string.files_add_folder)) }
+                )
+
+                FloatingActionButtonMenuItem(
+                    onClick = {
+                        state.expanded = false
+                        last?.onAddChannel?.invoke()
+                    },
+                    icon = { Icon(Icons.Filled.Campaign, contentDescription = null) },
+                    text = { Text(stringResource(Res.string.files_add_channel)) }
                 )
 
                 FloatingActionButtonMenuItem(

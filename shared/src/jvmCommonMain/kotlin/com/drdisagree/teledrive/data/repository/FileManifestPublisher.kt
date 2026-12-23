@@ -11,6 +11,7 @@ import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.data.local.entity.CaptionOverrideEntity
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.remote.telegram.ExtraFields
+import com.drdisagree.teledrive.data.remote.telegram.LinkedChannelMeta
 import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.data.remote.telegram.RemoteFileManifest
 
@@ -26,6 +27,7 @@ class FileManifestPublisher(
     suspend fun publish(entity: FileEntity): AppResult<Unit> = publish(entity, manifestOf(entity))
 
     suspend fun publish(entity: FileEntity, manifest: RemoteFileManifest): AppResult<Unit> {
+        if (LinkedChannelMeta.isLinked(entity.manifestExtra)) return AppResult.Success(Unit)
         val chatId = entity.chatId ?: return AppResult.Success(Unit)
         val messageId = entity.messageId ?: return AppResult.Success(Unit)
         return publishCaption(chatId, messageId, manifestCodec.encode(manifest, entity.isEncrypted, chatId))

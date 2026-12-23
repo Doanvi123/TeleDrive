@@ -9,6 +9,7 @@ import com.drdisagree.teledrive.domain.repository.ChannelRepository
 import com.drdisagree.teledrive.domain.repository.ExclusionRepository
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.KeyBackupRepository
+import com.drdisagree.teledrive.domain.repository.LinkedChannelRepository
 import com.drdisagree.teledrive.domain.repository.PlaybackPositionRepository
 import com.drdisagree.teledrive.domain.repository.ProxyRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -45,6 +46,7 @@ val repositoryModule = module {
     singleOf(::ProxyRepositoryImpl) bind ProxyRepository::class
     singleOf(::SyncRepositoryImpl) bind SyncRepository::class
     singleOf(::ChannelRepositoryImpl) bind ChannelRepository::class
+    singleOf(::LinkedChannelRepositoryImpl) bind LinkedChannelRepository::class
     singleOf(::CacheRepositoryImpl) bind CacheRepository::class
     singleOf(::KeyBackupRepositoryImpl) bind KeyBackupRepository::class
     singleOf(::PlaybackPositionRepositoryImpl) bind PlaybackPositionRepository::class

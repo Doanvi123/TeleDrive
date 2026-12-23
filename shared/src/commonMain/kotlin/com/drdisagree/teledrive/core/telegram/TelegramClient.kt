@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.core.telegram
 
 import com.drdisagree.teledrive.domain.model.Country
 import com.drdisagree.teledrive.domain.model.LinkMetadata
+import com.drdisagree.teledrive.domain.model.TelegramChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -19,6 +20,12 @@ interface TelegramClient {
 
     /** Scanning every chat is skipped once a name search finds all of [knownChatIds]. */
     suspend fun listStorageChannels(knownChatIds: List<Long> = emptyList()): List<StorageChannel>
+
+    /** Lists accessible Telegram channels on this account, excluding TeleDrive storage channels. */
+    suspend fun listChannels(): List<TelegramChannel>
+
+    /** Resolves a Telegram channel by @username, t.me link, or numeric id. */
+    suspend fun resolveChannel(query: String): TelegramChannel
 
     suspend fun createStorageChannel(label: String): StorageChannel
 

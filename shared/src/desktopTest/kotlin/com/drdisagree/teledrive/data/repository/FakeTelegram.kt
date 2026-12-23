@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 
 internal class FakeTelegram : TelegramClient by unused() {
     var documents: List<RemoteDocument> = emptyList()
+    val extraChatDocuments = mutableMapOf<Long, List<RemoteDocument>>()
     val editedCaptions = mutableMapOf<Long, String>()
     val uploads = mutableListOf<Pair<String, String>>()
     val deletedMessages = mutableListOf<Long>()
@@ -85,7 +86,13 @@ internal class FakeTelegram : TelegramClient by unused() {
     ): RemoteDocumentPage {
         onFetch(fromMessageId)
 
-        val newestFirst = (documents + listOfNotNull(folderStateDocument) + storedFiles.keys)
+        val source = if (chatId in extraChatDocuments) {
+            extraChatDocuments[chatId].orEmpty()
+        } else {
+            documents + listOfNotNull(folderStateDocument) + storedFiles.keys
+        }
+
+        val newestFirst = source
             .sortedByDescending { it.messageId }
             .filter { fromMessageId == 0L || it.messageId < fromMessageId }
             .take(limit)

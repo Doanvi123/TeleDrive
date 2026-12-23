@@ -32,6 +32,7 @@ import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
+import com.drdisagree.teledrive.data.remote.telegram.LinkedChannelMeta
 import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.data.remote.telegram.RemoteFileManifest
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -425,7 +426,8 @@ class FileRepositoryImpl(
                 trashedAt = null,
                 preTrashFolderId = null,
                 addedAt = now,
-                modifiedAt = now
+                modifiedAt = now,
+                manifestExtra = LinkedChannelMeta.withoutSourceChatId(source.manifestExtra)
             )
 
             val remoteFileId = source.remoteFileId
@@ -708,7 +710,7 @@ class FileRepositoryImpl(
             ?.takeIf { fileDao.iconReferences(listOf(it)).size <= 1 }
             ?.let(PreviewUploader::messageIdOf)
 
-        if (chatId != null && messageId != null) {
+        if (chatId != null && messageId != null && !LinkedChannelMeta.isLinked(existing.manifestExtra)) {
             runCatching { telegramClient.deleteMessages(chatId, listOfNotNull(messageId, icon)) }
         }
 
