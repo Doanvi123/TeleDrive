@@ -1259,11 +1259,14 @@ class TdLibTelegramClient(
     }
 
     private suspend fun remoteFile(remoteFileId: String): TdApi.File {
+        // Passing null preserves the remote file's original FileType (video, audio, animation,
+        // photo, document) so TDLib reuses the existing server FileNode with its size and file
+        // reference instead of registering a 0-byte FileTypeDocument entry.
         val types = listOf<TdApi.FileType?>(
-            TdApi.FileTypeDocument(),
             null,
-            TdApi.FileTypePhoto(),
+            TdApi.FileTypeDocument(),
             TdApi.FileTypeVideo(),
+            TdApi.FileTypePhoto(),
             TdApi.FileTypeAudio(),
             TdApi.FileTypeAnimation(),
             TdApi.FileTypeVoiceNote()

@@ -1254,10 +1254,10 @@ class DesktopTelegramClient(
 
     private suspend fun remoteFile(remoteFileId: String): TdApi.File {
         val types = listOf<TdApi.FileType?>(
-            TdApi.FileTypeDocument(),
             null,
-            TdApi.FileTypePhoto(),
+            TdApi.FileTypeDocument(),
             TdApi.FileTypeVideo(),
+            TdApi.FileTypePhoto(),
             TdApi.FileTypeAudio(),
             TdApi.FileTypeAnimation(),
             TdApi.FileTypeVoiceNote()

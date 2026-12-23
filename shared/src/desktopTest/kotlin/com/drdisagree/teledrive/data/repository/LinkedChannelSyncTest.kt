@@ -2,15 +2,21 @@ package com.drdisagree.teledrive.data.repository
 
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.crypto.SecureFileDeleter
+import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
 import com.drdisagree.teledrive.core.telegram.ChannelQuery
 import com.drdisagree.teledrive.core.telegram.ChannelQueryParser
 import com.drdisagree.teledrive.core.telegram.RemoteDocument
+import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.telegram.TelegramFileInfo
 import com.drdisagree.teledrive.data.remote.telegram.LinkedChannelMeta
 import com.drdisagree.teledrive.domain.model.TelegramChannel
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.testing.unused
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -132,5 +138,52 @@ class LinkedChannelSyncTest {
         assertTrue(telegram.deletedMessages.isEmpty())
         assertNull(database.folderDao().byId(folder.id))
         assertTrue(database.fileDao().filesInFolder(folder.id, TEST_CHAT).isEmpty())
+    }
+
+    @Test
+    fun `stream source resolves size after range request when initial size is zero`() = runBlocking {
+        val payload = ByteArray(1024) { (it % 127).toByte() }
+        var started = false
+        val client = object : TelegramClient by unused() {
+            override suspend fun resolveFile(remoteFileId: String) = TelegramFileInfo(
+                fileId = 42,
+                sizeBytes = 0L,
+                localPath = null,
+                isDownloadingCompleted = false,
+                isDownloadingActive = false,
+                downloadOffset = 0L,
+                downloadedPrefixSize = 0L
+            )
+
+            override suspend fun getFileInfo(fileId: Int) = TelegramFileInfo(
+                fileId = fileId,
+                sizeBytes = if (started) payload.size.toLong() else 0L,
+                localPath = null,
+                isDownloadingCompleted = false,
+                isDownloadingActive = started,
+                downloadOffset = 0L,
+                downloadedPrefixSize = if (started) payload.size.toLong() else 0L
+            )
+
+            override suspend fun requestFileRange(fileId: Int, offset: Long, limit: Long) {
+                started = true
+            }
+
+            override suspend fun readFilePart(fileId: Int, offset: Long, count: Long): ByteArray =
+                payload.copyOfRange(offset.toInt(), (offset + count).toInt())
+
+            override fun fileUpdates(fileId: Int): Flow<TelegramFileInfo> = emptyFlow()
+
+            override fun claimFile(fileId: Int) = Unit
+
+            override fun releaseFile(fileId: Int) = Unit
+
+            override suspend fun cancelFileDownload(fileId: Int) = Unit
+        }
+
+        val source = TelegramMediaByteSource(client, "video-remote-id")
+        assertEquals(payload.size.toLong(), source.size())
+        assertArrayEquals(payload.copyOfRange(0, 256), source.read(0, 256))
+        source.close()
     }
 }

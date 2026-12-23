@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.core.media
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramFileInfo
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.TimeoutCancellationException
@@ -61,6 +62,33 @@ class TelegramMediaByteSource(
         if (!info.hasLocalCopy) {
             telegramClient.requestFileRange(fileId, 0, 0)
         }
+        if (totalSize <= 0L) {
+            totalSize = awaitKnownSize(fileId)
+        }
+        if (totalSize <= 0L) {
+            totalSize = -1
+            throw IOException("Telegram stream could not determine size of file $fileId")
+        }
+    }
+
+    private suspend fun awaitKnownSize(fileId: Int): Long {
+        val current = telegramClient.getFileInfo(fileId)
+        if (current.sizeBytes > 0L) return current.sizeBytes
+
+        return withTimeoutOrNull(BUFFER_TIMEOUT_MS.milliseconds) {
+            var known = 0L
+            while (known <= 0L) {
+                val latest = telegramClient.getFileInfo(fileId)
+                if (latest.sizeBytes > 0L) {
+                    known = latest.sizeBytes
+                } else {
+                    withTimeoutOrNull(RECHECK_INTERVAL_MS.milliseconds) {
+                        telegramClient.fileUpdates(fileId).first { it.sizeBytes > 0L }
+                    }?.let { known = it.sizeBytes }
+                }
+            }
+            known
+        } ?: telegramClient.getFileInfo(fileId).sizeBytes
     }
 
     private suspend fun awaitAvailable(readPosition: Long, count: Long) {
