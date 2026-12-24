@@ -106,4 +106,57 @@ class StreamCryptoTest {
 
         assertArrayEquals(data, roundTrip(data))
     }
+
+    @Test
+    fun `multi chunk parallel encryption matches stored size and frame decryption`() {
+        val data = Random(99).nextBytes(7 * StreamCrypto.CHUNK_SIZE + 12345)
+        val encrypted = ByteArrayOutputStream()
+        crypto.encryptStream(key, ByteArrayInputStream(data), encrypted)
+        val sealed = encrypted.toByteArray()
+
+        org.junit.Assert.assertEquals(crypto.storedSize(data.size.toLong()), sealed.size.toLong())
+
+        val decrypted = ByteArrayOutputStream()
+        crypto.decryptStream(key, ByteArrayInputStream(sealed), decrypted)
+        assertArrayEquals(data, decrypted.toByteArray())
+
+        val salt = crypto.saltOf(sealed.copyOfRange(0, crypto.headerSize()))
+        val lastFrameIndex = crypto.frameIndexOf(data.size.toLong() - 1)
+        val lastFrameStart = crypto.frameStart(lastFrameIndex).toInt()
+        val lastPlain = crypto.decryptFrame(
+            key,
+            salt,
+            lastFrameIndex,
+            sealed.copyOfRange(lastFrameStart, sealed.size)
+        )
+        assertArrayEquals(
+            data.copyOfRange(lastFrameIndex * StreamCrypto.CHUNK_SIZE, data.size),
+            lastPlain
+        )
+    }
+
+    @Test
+    fun `concurrent encryptStream calls succeed independently`() {
+        val payloads = List(4) { index ->
+            Random(200 + index).nextBytes(5 * StreamCrypto.CHUNK_SIZE + index * 1024 + 13)
+        }
+        val results = arrayOfNulls<ByteArray>(payloads.size)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+
+        val threads = payloads.mapIndexed { index, payload ->
+            Thread {
+                try {
+                    results[index] = roundTrip(payload)
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }.apply { start() }
+        }
+        threads.forEach { it.join() }
+
+        org.junit.Assert.assertTrue("Concurrent errors: $errors", errors.isEmpty())
+        payloads.forEachIndexed { index, payload ->
+            assertArrayEquals(payload, results[index])
+        }
+    }
 }

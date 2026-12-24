@@ -7,6 +7,7 @@ import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.DownloadWriter
 import com.drdisagree.teledrive.core.files.FileImporter
+import com.drdisagree.teledrive.core.files.HashAccumulator
 import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.LocalCopyDeleter
 import com.drdisagree.teledrive.core.files.PartialDownload
@@ -159,91 +160,111 @@ class TransferExecutor(
         val uploadSize = sourceFile.length()
         val sizeChanged = entity.sizeBytes != uploadSize
         val previousIcon = entity.iconFileId
-        val hashUpFront = uploadSize <= EAGER_HASH_LIMIT ||
-                !splitsIntoParts(entity, sourceFile, encrypt)
-        val contentHash = when {
-            !hashUpFront -> entity.contentHash
-            sizeChanged -> Hashing.sha256(sourceFile)
-            else -> entity.contentHash ?: Hashing.sha256(sourceFile)
-        }
-        if (sizeChanged || (contentHash != null && contentHash != entity.contentHash)) {
-            fileDao.upsert(entity.copy(sizeBytes = uploadSize, contentHash = contentHash))
-        }
-
-        val contentChanged = entity.messageId != null && (sizeChanged ||
-                (contentHash != null && entity.contentHash != null && contentHash != entity.contentHash))
-        val supersededMessageId = entity.messageId
-            ?.takeIf { transfer.type != TransferType.BACKUP }
-            ?.takeIf { entity.chatId == chatId && filePartDao.countOf(entity.id) == 0 }
-
-        val rawIconPath = previewUploader.prepare(entity, contentChanged)
-        val previewPath = if (encrypt) null else previewUploader.telegramThumbnail(entity.id)
-        val preview = PendingPreview(
-            entity = entity,
-            chatId = chatId,
-            encrypt = encrypt,
-            thumbnailPath = rawIconPath,
-            previousIcon = previousIcon,
-            contentChanged = contentChanged,
-            supersededMessageId = supersededMessageId
-        )
-
-        val manifest = RemoteFileManifest(
-            fileId = entity.id,
-            name = entity.name,
-            folderPath = folderPathResolver.pathOf(entity.folderId),
-            folderId = entity.folderId,
-            mimeType = entity.mimeType,
-            sizeBytes = uploadSize,
-            contentHash = contentHash,
-            hidden = entity.isHidden,
-            archived = entity.isArchived,
-            encrypted = encrypt,
-            createdAt = entity.createdAt,
-            modifiedAt = entity.modifiedAt,
-            width = entity.width,
-            height = entity.height,
-            durationMs = entity.durationMs
-        )
-        val caption = manifestCodec.encode(manifest, encrypt, chatId)
-
-        fileDao.setBackupState(entity.id, BackupState.UPLOADING)
-
-        if (splitsIntoParts(entity, sourceFile, encrypt)) {
-            return uploadInParts(
-                transfer = transfer,
-                entity = entity,
-                sourceFile = sourceFile,
-                localPath = localPath,
-                chatId = chatId,
-                manifest = manifest,
-                encrypt = encrypt,
-                contentHash = contentHash,
-                supersededMessageId = supersededMessageId,
-                previewPath = previewPath,
-                preview = preview
-            )
-        }
+        val willSplit = splitsIntoParts(entity, sourceFile, encrypt)
+        val hashDuringSeal = encrypt && !willSplit
 
         var stagingFile: File? = null
-        val (uploadPath, uploadName) = if (encrypt) {
-            val staging = File(stagingDir(), "${entity.id}.tde")
-            val key = driveKeys.forEncryption(chatId)
-            sourceFile.inputStream().use { input ->
-                staging.outputStream().buffered().use { output ->
-                    streamCrypto.encryptStream(key, input, output)
+        return try {
+            val contentHash = if (hashDuringSeal) {
+                val staging = File(stagingDir(), "${entity.id}.tde")
+                stagingFile = staging
+                val key = driveKeys.forEncryption(chatId)
+                val hasher =
+                    if (sizeChanged || entity.contentHash == null) HashAccumulator() else null
+                transferDao.setStage(transfer.id, TransferStage.SEALING, System.currentTimeMillis())
+                try {
+                    withContext(Dispatchers.IO) {
+                        sourceFile.inputStream().use { raw ->
+                            val input = hasher?.wrap(raw) ?: raw
+                            staging.outputStream().buffered(StreamCrypto.IO_BUFFER_SIZE)
+                                .use { output ->
+                                    streamCrypto.encryptStream(key, input, output)
+                                }
+                        }
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        transferDao.setStage(transfer.id, null, System.currentTimeMillis())
+                    }
+                }
+                checkControl(transfer.id)
+                hasher?.result() ?: entity.contentHash
+            } else {
+                val hashUpFront = uploadSize <= EAGER_HASH_LIMIT || !willSplit
+                when {
+                    !hashUpFront -> entity.contentHash
+                    sizeChanged -> Hashing.sha256(sourceFile)
+                    else -> entity.contentHash ?: Hashing.sha256(sourceFile)
                 }
             }
-            stagingFile = staging
-            staging.absolutePath to "${entity.id}.tde"
-        } else {
-            sourceFile.absolutePath to entity.name
-        }
+            if (sizeChanged || (contentHash != null && contentHash != entity.contentHash)) {
+                fileDao.upsert(entity.copy(sizeBytes = uploadSize, contentHash = contentHash))
+            }
 
-        val startedAt = System.currentTimeMillis()
-        val ticker = ProgressTicker().apply { start(0, startedAt) }
+            val contentChanged = entity.messageId != null && (sizeChanged ||
+                    (contentHash != null && entity.contentHash != null && contentHash != entity.contentHash))
+            val supersededMessageId = entity.messageId
+                ?.takeIf { transfer.type != TransferType.BACKUP }
+                ?.takeIf { entity.chatId == chatId && filePartDao.countOf(entity.id) == 0 }
 
-        return try {
+            val rawIconPath = previewUploader.prepare(entity, contentChanged)
+            val previewPath = if (encrypt) null else previewUploader.telegramThumbnail(entity.id)
+            val preview = PendingPreview(
+                entity = entity,
+                chatId = chatId,
+                encrypt = encrypt,
+                thumbnailPath = rawIconPath,
+                previousIcon = previousIcon,
+                contentChanged = contentChanged,
+                supersededMessageId = supersededMessageId
+            )
+
+            val manifest = RemoteFileManifest(
+                fileId = entity.id,
+                name = entity.name,
+                folderPath = folderPathResolver.pathOf(entity.folderId),
+                folderId = entity.folderId,
+                mimeType = entity.mimeType,
+                sizeBytes = uploadSize,
+                contentHash = contentHash,
+                hidden = entity.isHidden,
+                archived = entity.isArchived,
+                encrypted = encrypt,
+                createdAt = entity.createdAt,
+                modifiedAt = entity.modifiedAt,
+                width = entity.width,
+                height = entity.height,
+                durationMs = entity.durationMs
+            )
+
+            fileDao.setBackupState(entity.id, BackupState.UPLOADING)
+
+            if (willSplit) {
+                return uploadInParts(
+                    transfer = transfer,
+                    entity = entity,
+                    sourceFile = sourceFile,
+                    localPath = localPath,
+                    chatId = chatId,
+                    manifest = manifest,
+                    encrypt = encrypt,
+                    contentHash = contentHash,
+                    supersededMessageId = supersededMessageId,
+                    previewPath = previewPath,
+                    preview = preview
+                )
+            }
+
+            val caption = manifestCodec.encode(manifest, encrypt, chatId)
+            val (uploadPath, uploadName) = if (encrypt) {
+                requireNotNull(stagingFile).absolutePath to "${entity.id}.tde"
+            } else {
+                sourceFile.absolutePath to entity.name
+            }
+
+            val startedAt = System.currentTimeMillis()
+            val ticker = ProgressTicker().apply { start(0, startedAt) }
+
             var outcome: TransferOutcome =
                 TransferOutcome.Failed(messages.uploadEnded)
             telegramClient.uploadDocument(

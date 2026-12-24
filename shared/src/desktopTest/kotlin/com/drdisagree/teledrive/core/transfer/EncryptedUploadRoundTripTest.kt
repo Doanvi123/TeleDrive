@@ -78,7 +78,12 @@ class EncryptedUploadRoundTripTest {
             val executor = executor()
 
             assertEquals(TransferOutcome.Completed, executor.execute(byId("up")))
-            assertTrue(database.fileDao().byId("f1")!!.isEncrypted)
+            val uploadedEntity = database.fileDao().byId("f1")!!
+            assertTrue(uploadedEntity.isEncrypted)
+            assertEquals(
+                com.drdisagree.teledrive.core.files.Hashing.sha256(source),
+                uploadedEntity.contentHash
+            )
 
             database.fileDao().setLocalPath("f1", null)
             transfer("down", TransferType.DOWNLOAD)
