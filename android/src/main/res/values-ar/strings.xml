@@ -1,6 +1,5 @@
 <resources>
     <!-- App-wide -->
-    <string name="app_name">TeleDrive</string>
 
     <!-- Shared labels and dialogs -->
     <string name="common_actions">المزيد من الإجراءات</string>
