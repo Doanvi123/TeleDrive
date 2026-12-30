@@ -477,7 +477,8 @@ class BackupScanTest {
         assertEquals(AppResult.Failure(AppError.BackupAlreadyRunning), second)
 
         release.complete(Unit)
-        withTimeout(30_000) { scan.await() }
+        val finished = withTimeout(30_000) { scan.await() }
+        assertTrue(finished is AppResult.Success)
     }
 
     private fun remoteCopy(source: File, name: String, folderId: String?) = FileEntity(
