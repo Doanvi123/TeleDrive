@@ -28,6 +28,8 @@ data class UserPreferences(
     val encryptThumbnails: Boolean = true,
     val keyBackupCreated: Boolean = false,
     val folderOwnershipRepaired: Boolean = false,
+    /** Drives where the user chose to keep uploading unencrypted without a key. */
+    val unencryptedUploadDrives: Set<Long> = emptySet(),
 
     val theme: AppTheme = AppTheme.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,

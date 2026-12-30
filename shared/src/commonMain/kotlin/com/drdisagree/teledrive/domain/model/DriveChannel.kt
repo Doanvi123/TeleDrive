@@ -17,7 +17,8 @@ data class DriveChannel(
     val isActive: Boolean,
     val isIndexed: Boolean,
     val lastOpenedAt: Long,
-    val lockedFiles: Int = 0
+    val lockedFiles: Int = 0,
+    val sharedKey: Boolean = false
 ) {
 
     /** The part the user chose, empty for a drive that was never named. */
