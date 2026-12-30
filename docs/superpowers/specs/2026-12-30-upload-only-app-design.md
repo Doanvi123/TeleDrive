@@ -103,12 +103,17 @@ and **Android APK only** (no desktop packaging changes).
 
 - `TeleDriveApplication` is unchanged and shared by both flavors (Koin modules,
   notifications, MediaStore watcher, proxy failover, reconnect, maintenance
-  scheduling, orphan recovery all keep working).
+  scheduling, orphan recovery all keep working). One flavor-aware exception:
+  the upload flavor disables app update checking (see section 5), because the
+  existing updater points at the full TeleDrive GitHub releases.
 - `MainActivity` chooses the root composable by flavor:
   `if (BuildConfig.FLAVOR == "upload") UploadOnlyApp(...) else TeleDriveApp(...)`.
   Share intents (`ACTION_SEND`/`ACTION_SEND_MULTIPLE`), `PendingShare`, and
-  notification destination handling stay shared. For the upload flavor the
-  share destination is always `UploadHome`.
+  notification destination handling stay shared. For the upload flavor:
+  - share destinations always resolve to `UploadHome`;
+  - **text-only shares are ignored** (no note editor in the upload app):
+    `handleIntent` offers only URI streams to `PendingShare` and drops
+    `EXTRA_TEXT`; the full app keeps its note behavior.
 - New `UploadViewModel` (in `ui` jvmCommonMain) is registered in
   `sharedUiModule`. The Android shell and `shared` engine are not changed for
   flavor detection; the upload app uses the same repositories and use cases as
@@ -198,6 +203,23 @@ Import/share flow (reused by both upload and full app):
   destination folder if one is selected in the home screen; no nested folder
   browser).
 
+Encrypted-drive onboarding guard (upload flavor only):
+- After sign-in/channel sync, for the active drive, when the drive has
+  encrypted content (any synced file/part marked encrypted, or the channel has
+  an own/shared key scope) and this device has no usable key for it
+  (`DriveKeys.exists(chatId)` / `keyReady` is false), uploads to that drive are
+  blocked and `UploadOnlyApp` shows a mandatory key-restore step before
+  `UploadHomeScreen` actions are usable.
+- The restore step reuses the existing passphrase restore flow
+  (`KeyRestoreDialog` / settings section behavior). After a successful restore
+  the app automatically enables encryption uploads for that drive
+  (`encryptUploads = true`), so the home chip shows "Mã hóa: Bật".
+- The only way past the guard without restoring is an explicit confirmation
+  "Tải lên không mã hóa cho drive này" (clearly warning that new files will be
+  readable in the channel); that choice is remembered per drive on the device
+  and can be changed later in Upload Settings. The full TeleDrive flavor does
+  not get this guard.
+
 ### 4. Faster encrypted upload (shared engine, both flavors)
 
 Applies to the shared transfer engine, so both full and upload apps benefit.
@@ -222,22 +244,28 @@ Applies to the shared transfer engine, so both full and upload apps benefit.
   - Effective part size of a file: stored `partSizeBytes`, else
     `LEGACY_PART_SIZE` for files that already have parts or an existing
     `messageId`, else `DEFAULT_PART_SIZE` for new uploads.
-  - Split decision in `TransferExecutor.splitsIntoParts`:
+  - **Split decision and persistence** (strict `>` for the new threshold):
     - existing split file (`filePartDao.countOf(id) > 0`): always split, use
       stored part size;
     - new upload (no parts, no messageId): split when sealed/upload size
-      exceeds `DEFAULT_PART_SIZE` (256 MB) or the Telegram limit, whichever is
-      smaller;
+      strictly exceeds `DEFAULT_PART_SIZE` (256 MB) or the Telegram limit,
+      whichever is smaller, so a split upload always has at least two parts;
     - existing single-document file (`messageId != null`, no parts): keep old
       rule (split only when upload size exceeds the Telegram limit) so legacy
       files are not re-split into many messages.
-  - When a split upload starts, persist the chosen `partSizeBytes` on the file
-    and write it into each part's caption manifest (`partSize`/`partCount`
-    already exist in `RemoteFileManifest`; schema unchanged). Sync/rebuild,
-    rename/move, caption overrides, and download/stream of split files must use
-    the file's own part size (or legacy 512 MB when absent), never a global
-    constant. Rebuilt files derive `partSizeBytes` from the manifest
-    `partSize`.
+  - When a split upload starts, persist the chosen `partSizeBytes` on the file.
+    **Caption manifest schema and field meanings do not change**:
+    `RemoteFileManifest.partSize` (`ps`) stays the plaintext size of *that*
+    part (the last part is smaller), `partOffset` stays the part's plaintext
+    offset from the file start, and `partCount` stays the number of parts.
+    `PartUploader` continues to write `partSize = plainSize` per part.
+  - Sync/rebuild derives the file's chunk size (to fill `partSizeBytes`) from
+    the caption of part index 0 (`ps`), which is always a full part because
+    every split file has at least two parts; legacy split files without a
+    stored value fall back to `LEGACY_PART_SIZE` (512 MB). Rename/move,
+    caption overrides, download/stream and resume of split files use the
+    file's own chunk size (stored `partSizeBytes`, else derived from part 0's
+    `ps`, else 512 MB), never a global constant.
   - Resume must not discard or re-upload already recorded parts; a file split
     at 512 MB stays 512 MB after rename/move/re-upload.
 - **Verification cost**: for split uploads, check every part's remote size via
@@ -258,6 +286,17 @@ Applies to the shared transfer engine, so both full and upload apps benefit.
     two artifacts:
     - `TeleDrive-android` ← `android/build/outputs/apk/full/debug/*-universal-debug.apk`
     - `TeleDriveUpload-android` ← `android/build/outputs/apk/upload/debug/*-universal-debug.apk`
+- `.github/workflows/release.yml`: Android release job builds only the full
+  flavor (`:android:assembleFullRelease`) and reads
+  `android/build/outputs/apk/full/release/*.apk`, so existing full-app releases
+  and asset names stay unchanged.
+- **Update checking in the upload flavor**: the existing updater checks the
+  full TeleDrive GitHub "latest release", which does not publish the upload
+  APK. The upload flavor therefore disables update checks, update
+  notifications, `UpdateCheckWorker` scheduling and `UpdateDialog`; the full
+  flavor keeps them. Implemented as a flavor-aware capability
+  (`PlatformCapabilities` / `BuildConfig.FLAVOR` in the Android shell), not by
+  changing the updater's release source.
 - No change to `tools/ci-check.sh`; it remains the single verification path.
 - Final deliverable: download the `TeleDriveUpload-android` artifact APK and
   hand its path to the user; existing full APK remains buildable.
@@ -271,15 +310,21 @@ Applies to the shared transfer engine, so both full and upload apps benefit.
   - `PartUploader`/`PartResumeTest` with explicit part size: resume skips
     recorded parts, legacy 512 MB parts unchanged, caption keeps per-file
     `partSize`;
-  - split re-upload/rename/move and sync/rebuild tests use manifest part size,
-    not the constant;
+  - split re-upload/rename/move and sync/rebuild tests use the file's own
+    chunk size / part 0's manifest `ps`, not the constant; legacy 512 MB
+    files still rebuild correctly;
   - verifier checks all part sizes and content-samples only the first part;
   - `StreamCrypto` roundtrip/parallel tests still pass with 8 workers.
 - `:ui` desktop tests: new `UploadViewModel` tests (pending share triggers
-  import/upload, duplicate handling, onboarding vs home state, drive switch,
-  queue summary); existing `FilesViewModel` tests pass after the import
-  coordinator extraction.
+  import/upload, text-only share ignored, duplicate handling, onboarding vs
+  home state, drive switch, queue summary, encrypted-drive guard blocks
+  uploads until key restore or explicit plaintext confirmation, restore
+  enables encryption for the drive); existing `FilesViewModel` tests pass
+  after the import coordinator extraction.
 - Android unit tests compile/run for both flavors (DI graph).
+- Flavor identity checks: upload APK has applicationId
+  `com.drdisagree.teledrive.upload`, label `TeleDrive Upload`, full APK keeps
+  `com.drdisagree.teledrive`; both `fullRelease` and `uploadRelease` assemble.
 - CI green on `feat/upload-only-app` (tests + full/upload debug APKs built).
 - Manual smoke on device (human step): install upload APK alongside full app
   (different signature/package check), onboarding sign-in, pick a file and
