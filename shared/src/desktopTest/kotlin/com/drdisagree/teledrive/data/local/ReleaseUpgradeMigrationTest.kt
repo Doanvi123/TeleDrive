@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.data.local
 
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.drdisagree.teledrive.core.transfer.FileParts
 import com.drdisagree.teledrive.data.local.database.MIGRATION_10_11
 import com.drdisagree.teledrive.data.local.database.MIGRATION_11_12
 import com.drdisagree.teledrive.data.local.database.MIGRATION_12_13
@@ -22,12 +23,14 @@ import com.drdisagree.teledrive.data.local.database.MIGRATION_26_27
 import com.drdisagree.teledrive.data.local.database.MIGRATION_27_28
 import com.drdisagree.teledrive.data.local.database.MIGRATION_28_29
 import com.drdisagree.teledrive.data.local.database.MIGRATION_29_30
+import com.drdisagree.teledrive.data.local.database.MIGRATION_30_31
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ReleaseUpgradeMigrationTest {
@@ -86,7 +89,8 @@ class ReleaseUpgradeMigrationTest {
                 MIGRATION_26_27,
                 MIGRATION_27_28,
                 MIGRATION_28_29,
-                MIGRATION_29_30
+                MIGRATION_29_30,
+                MIGRATION_30_31
             )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
@@ -107,6 +111,45 @@ class ReleaseUpgradeMigrationTest {
             assertEquals("", drive.pausedBackupFolders)
             assertEquals("", drive.replacingBackupFolders)
             assertEquals(0, database.captionOverrideDao().pendingCount(7))
+        } finally {
+            database.close()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `a 30 database upgrades with part size column and keeps legacy rows`() = runBlocking {
+        val file = File.createTempFile("teledrive-v30", ".db")
+        file.delete()
+
+        createLegacyDatabase(
+            file,
+            version = 30,
+            """INSERT INTO folders (id, chatId, parentId, name, isHidden, isArchived, isFavorite,
+                   isAvailableOffline, icon, trashedAt, preTrashParentId, pendingPublish, createdAt,
+                   modifiedAt, changedAt, extra)
+                   VALUES ('f', 7, NULL, 'Docs', 0, 0, 0, 0, NULL, NULL, NULL, 0, 1, 1, 1, NULL)""",
+            """INSERT INTO files (id, folderId, name, sizeBytes, mimeType, category, localPath,
+                   contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState,
+                   isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height,
+                   durationMs, trashedAt, preTrashFolderId, pendingPublish, partCount, iconFileId,
+                   createdAt, modifiedAt, addedAt, manifestExtra, remoteBase, nameKey)
+                   VALUES ('legacy', 'f', 'big.bin', 600, 'application/octet-stream', 'DOCUMENT',
+                   NULL, NULL, 7, 9, 'r', 'u', 'BACKED_UP', 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL,
+                   NULL, 0, 2, NULL, 1, 1, 1, NULL, NULL, 'big.bin')"""
+        )
+
+        val database = openMigrated(file)
+        try {
+            val legacy = database.fileDao().byId("legacy")!!
+            assertEquals(2, legacy.partCount)
+            assertNull(legacy.partSizeBytes)
+
+            database.fileDao().update(legacy.copy(partSizeBytes = FileParts.DEFAULT_PART_SIZE))
+            assertEquals(
+                FileParts.DEFAULT_PART_SIZE,
+                database.fileDao().byId("legacy")!!.partSizeBytes
+            )
         } finally {
             database.close()
             file.delete()

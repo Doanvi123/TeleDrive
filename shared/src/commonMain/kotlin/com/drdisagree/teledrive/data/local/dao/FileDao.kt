@@ -58,6 +58,9 @@ interface FileDao {
     @Query("UPDATE files SET partCount = :partCount WHERE id = :id")
     suspend fun setPartCount(id: String, partCount: Int)
 
+    @Query("UPDATE files SET partSizeBytes = :partSizeBytes WHERE id = :id")
+    suspend fun setPartSizeBytes(id: String, partSizeBytes: Long?)
+
     @Query("UPDATE files SET pendingPublish = 0 WHERE id = :id")
     suspend fun clearPendingPublish(id: String)
 

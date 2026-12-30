@@ -51,14 +51,15 @@ class PartUploader(
         chatId: Long,
         manifest: RemoteFileManifest,
         encrypt: Boolean,
-        thumbnailPath: String? = null
+        thumbnailPath: String? = null,
+        partSize: Long = FileParts.LEGACY_PART_SIZE
     ): Flow<PartUploadEvent> = flow {
         val totalSize = source.length()
-        val partCount = FileParts.countFor(totalSize)
+        val partCount = FileParts.countFor(totalSize, partSize)
         val recorded = filePartDao.partsOf(entity.id).filter { it.messageId != null }
         val sourceChanged = entity.messageId == null && recorded.any { part ->
-            part.plainOffset != FileParts.offsetOf(part.partIndex) ||
-                    part.plainSize != FileParts.sizeOf(part.partIndex, totalSize) ||
+            part.plainOffset != FileParts.offsetOf(part.partIndex, partSize) ||
+                    part.plainSize != FileParts.sizeOf(part.partIndex, totalSize, partSize) ||
                     part.uploadedAt < source.lastModified()
         }
         if (sourceChanged) discardParts(entity.id)
@@ -80,8 +81,8 @@ class PartUploader(
             try {
                 for (pos in pendingIndices.indices) {
                     val index = pendingIndices[pos]
-                    val plainOffset = FileParts.offsetOf(index)
-                    val plainSize = FileParts.sizeOf(index, totalSize)
+                    val plainOffset = FileParts.offsetOf(index, partSize)
+                    val plainSize = FileParts.sizeOf(index, totalSize, partSize)
 
                     val currentPrefetch = prefetched?.takeIf { it.index == index }
                     prefetched = null
@@ -107,8 +108,8 @@ class PartUploader(
                         // before the next part starts preparing in the background.
                         val nextIndex = pendingIndices.getOrNull(pos + 1)
                         if (nextIndex != null) {
-                            val nextOffset = FileParts.offsetOf(nextIndex)
-                            val nextSize = FileParts.sizeOf(nextIndex, totalSize)
+                            val nextOffset = FileParts.offsetOf(nextIndex, partSize)
+                            val nextSize = FileParts.sizeOf(nextIndex, totalSize, partSize)
                             if (canPrefetch(nextSize, encrypt)) {
                                 val nextScratch = File(scratchDir(), "${entity.id}.${nextIndex}.part")
                                 val nextJob = async(dispatchers.io) {
