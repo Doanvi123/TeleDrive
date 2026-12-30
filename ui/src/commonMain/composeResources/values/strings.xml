@@ -1172,4 +1172,36 @@
         <item>Rainbow</item>
         <item>Fruit salad</item>
     </string-array>
+
+    <!-- Upload-only app -->
+    <string name="upload_title">TeleDrive Upload</string>
+    <string name="upload_pick_files">Choose files</string>
+    <string name="upload_pick_hint">Files go to the active drive. You can also share files to this app to upload them.</string>
+    <string name="upload_tab_upload">Upload</string>
+    <string name="upload_tab_transfers">Transfers</string>
+    <string name="upload_tab_settings">Settings</string>
+    <string name="upload_recent_title">Recent uploads</string>
+    <string name="upload_no_uploads">No uploads yet. Choose files or share them to TeleDrive Upload.</string>
+    <string name="upload_guard_title">Encrypted drive needs its key</string>
+    <string name="upload_guard_body">This drive already contains encrypted files, but the key is not on this device. Restore the key to keep uploads encrypted.</string>
+    <string name="upload_guard_restore_key">Restore key</string>
+    <string name="upload_guard_bypass">Upload unencrypted</string>
+    <string name="upload_guard_bypass_title">Upload unencrypted?</string>
+    <string name="upload_guard_bypass_message">New files will be uploaded without encryption. Anyone who can access this drive can read them. You can restore the key later to turn encryption back on.</string>
+    <string name="upload_guard_bypass_confirm">Upload unencrypted</string>
+    <string name="upload_guard_bypassed">Uploads will be unencrypted for this drive</string>
+    <string name="upload_guard_bypass_active">Encryption is off for this drive because it was bypassed without its key. Restore the key to encrypt uploads again.</string>
+    <string name="upload_summary_drive">Drive storage</string>
+    <string name="upload_summary_files">%1$s · %2$d files</string>
+    <string name="upload_settings_title">Upload settings</string>
+    <string name="upload_settings_drive_network">Drive &amp; network</string>
+    <string name="upload_settings_drive_management">Drives</string>
+    <string name="upload_settings_drive_management_summary">Switch, rename or add Telegram drives</string>
+    <string name="upload_settings_proxy">Proxy</string>
+    <string name="upload_settings_proxy_summary">Connection settings for Telegram</string>
+    <string name="upload_settings_appearance">Appearance</string>
+    <string name="upload_backup_progress">%1$d of %2$d files</string>
+    <string name="upload_encryption_on">Encrypted uploads on</string>
+    <string name="upload_encryption_off">Uploads are unencrypted</string>
+    <string name="upload_home_ready">Ready to upload</string>
 </resources>

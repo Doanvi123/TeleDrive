@@ -63,7 +63,11 @@ import com.drdisagree.teledrive.resources.settings_unlock_files_encrypted_earlie
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewModel) {
+internal fun SecuritySection(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+    autoEnableAfterRestore: Boolean = false
+) {
     val encryptionOffMessage = UiText.Resource(Res.string.settings_encryption_stays_off)
     val prefs = state.preferences
     val deviceOwnerGate = LocalDeviceOwnerGate.current
@@ -136,7 +140,10 @@ internal fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewMode
             hint = keyHint,
             onConfirm = { passphrase ->
                 showKeyRestoreDialog = false
-                viewModel.restoreEncryptionKey(passphrase, enablingEncryption)
+                viewModel.restoreEncryptionKey(
+                    passphrase,
+                    enablingEncryption || autoEnableAfterRestore
+                )
                 enablingEncryption = false
             },
             onDismiss = {

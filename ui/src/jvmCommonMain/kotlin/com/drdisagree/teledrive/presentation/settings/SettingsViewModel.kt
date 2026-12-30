@@ -292,7 +292,12 @@ class SettingsViewModel(
 
             when (result) {
                 is AppResult.Success -> {
-                    if (enableEncryption) channelRepository.setEncryptUploads(chatId, true)
+                    if (enableEncryption) {
+                        channelRepository.setEncryptUploads(chatId, true)
+                        settingsRepository.update {
+                            it.copy(unencryptedUploadDrives = it.unencryptedUploadDrives - chatId)
+                        }
+                    }
                     _messages.tryEmit(UiText.Resource(Res.string.message_key_backup_saved))
                 }
 
@@ -344,7 +349,12 @@ class SettingsViewModel(
             when (result) {
                 is AppResult.Success -> {
                     if (result.value) {
-                        if (enableEncryption) channelRepository.setEncryptUploads(chatId, true)
+                        if (enableEncryption) {
+                            channelRepository.setEncryptUploads(chatId, true)
+                            settingsRepository.update {
+                                it.copy(unencryptedUploadDrives = it.unencryptedUploadDrives - chatId)
+                            }
+                        }
                         _messages.tryEmit(UiText.Resource(Res.string.message_key_restored))
                         syncRepository.fullResync()
                     } else {
