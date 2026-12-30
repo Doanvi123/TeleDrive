@@ -53,6 +53,7 @@ import com.drdisagree.teledrive.resources.home_unavailable_files
 import com.drdisagree.teledrive.resources.message_key_restored
 import com.drdisagree.teledrive.resources.message_wrong_passphrase
 import com.drdisagree.teledrive.resources.upload_guard_bypassed
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -291,6 +292,7 @@ class UploadViewModel(
     private val _keyHint = MutableStateFlow<KeyHint>(KeyHint.Unknown)
     val keyHint: StateFlow<KeyHint> = _keyHint.asStateFlow()
     private var keyHintJob: Job? = null
+    private var keyHintChatId: Long? = null
 
     init {
         viewModelScope.launch {
@@ -341,8 +343,7 @@ class UploadViewModel(
     }
 
     fun loadKeyHint() {
-        keyHintJob?.cancel()
-        _keyHint.value = KeyHint.Loading
+        if (keyHintJob?.isActive == true) return
 
         keyHintJob = viewModelScope.launch {
             val chatId = activeChannel.id()
@@ -350,7 +351,10 @@ class UploadViewModel(
                 _keyHint.value = KeyHint.Failed
                 return@launch
             }
+            if (keyHintChatId == chatId && _keyHint.value is KeyHint.Loaded) return@launch
 
+            _keyHint.value = KeyHint.Loading
+            keyHintChatId = chatId
             _keyHint.value = when (val result = keyBackupRepository.backupHint(chatId)) {
                 is AppResult.Success -> KeyHint.Loaded(result.value)
                 is AppResult.Failure -> {
@@ -381,7 +385,9 @@ class UploadViewModel(
                 is AppResult.Success -> {
                     if (result.value) {
                         guardActions.onKeyRestored(chatId)
-                        syncRepository.fullResync()
+                        viewModelScope.launch(Dispatchers.IO) {
+                            syncRepository.fullResync()
+                        }
                         _messages.tryEmit(UiText.Resource(Res.string.message_key_restored))
                         _showGuardDialog.value = false
                     } else {

@@ -356,7 +356,9 @@ class SettingsViewModel(
                             }
                         }
                         _messages.tryEmit(UiText.Resource(Res.string.message_key_restored))
-                        syncRepository.fullResync()
+                        viewModelScope.launch(Dispatchers.IO) {
+                            syncRepository.fullResync()
+                        }
                     } else {
                         _messages.tryEmit(UiText.Resource(Res.string.message_wrong_passphrase))
                     }
