@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.core.update
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.drdisagree.teledrive.BuildConfig
 import com.drdisagree.teledrive.R
 import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -21,6 +22,8 @@ class UpdateCheckWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (BuildConfig.EDITION == "upload") return Result.success()
+
         val prefs = settingsRepository.preferences.first()
         if (!prefs.onboardingComplete || !prefs.updateCheckEnabled) return Result.success()
 
