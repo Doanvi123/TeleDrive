@@ -388,13 +388,14 @@ class BackupRepositoryImpl(
             .filter { it.folderId == folderId }
         if (matches.isEmpty()) return false
 
-        val localHash = Hashing.sha256(candidate)
-        val match = matches.firstOrNull { it.contentHash != null && it.contentHash == localHash }
-            ?: matches.singleOrNull()?.takeIf { it.contentHash == null }
+        val unhashed = matches.singleOrNull()?.takeIf { it.contentHash == null }
+        val localHash = if (unhashed == null) Hashing.sha256(candidate) else null
+        val match = unhashed
+            ?: matches.firstOrNull { it.contentHash != null && it.contentHash == localHash }
             ?: return false
 
         fileDao.setLocalPath(match.id, candidate.absolutePath)
-        recordBackedUp(candidate, match.id, localHash, chatId)
+        recordBackedUp(candidate, match.id, localHash ?: match.contentHash, chatId)
         SafeLog.d(TAG, "Linked an existing upload to its local copy")
         return true
     }
