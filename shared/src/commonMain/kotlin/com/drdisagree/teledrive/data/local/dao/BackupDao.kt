@@ -39,6 +39,9 @@ interface BackupDao {
     )
     suspend fun setSessionStatus(id: String, status: BackupSessionStatus, completedAt: Long?)
 
+    @Query("UPDATE backup_sessions SET skippedFiles = :skipped WHERE id = :id")
+    suspend fun setSkippedFiles(id: String, skipped: Int)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecord(record: BackupRecordEntity)
 

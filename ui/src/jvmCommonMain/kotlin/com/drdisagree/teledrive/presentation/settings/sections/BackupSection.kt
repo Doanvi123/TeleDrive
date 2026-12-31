@@ -50,6 +50,9 @@ import com.drdisagree.teledrive.resources.backup_folder_subtitle
 import com.drdisagree.teledrive.resources.backup_interval_labels
 import com.drdisagree.teledrive.resources.backup_interval_with_sweep
 import com.drdisagree.teledrive.resources.backup_size_limit_labels
+import com.drdisagree.teledrive.resources.home_scanning
+import com.drdisagree.teledrive.resources.home_scanning_found
+import com.drdisagree.teledrive.resources.home_scanning_progress
 import com.drdisagree.teledrive.resources.settings_add_another_folder
 import com.drdisagree.teledrive.resources.settings_automatic_backup
 import com.drdisagree.teledrive.resources.settings_back_new_files_instantly
@@ -322,6 +325,39 @@ internal fun BackupSection(
 
     val backupFolders by viewModel.backupFolders.collectAsStateWithLifecycle()
     val pausedFolders by viewModel.pausedBackupFolders.collectAsStateWithLifecycle()
+    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
+
+    if (scanProgress.running) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = when {
+                    scanProgress.totalFiles > 0 -> stringResource(
+                        Res.string.home_scanning_progress,
+                        scanProgress.scannedFiles,
+                        scanProgress.totalFiles
+                    )
+
+                    scanProgress.scannedFiles > 0 -> stringResource(
+                        Res.string.home_scanning_found,
+                        scanProgress.scannedFiles
+                    )
+
+                    else -> stringResource(Res.string.home_scanning)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+    }
 
     if (prefs.autoBackupEnabled && (backupFolders - pausedFolders).isEmpty()) {
         Surface(

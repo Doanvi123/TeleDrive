@@ -11,6 +11,7 @@ import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.CaptureTime
 import com.drdisagree.teledrive.core.media.MediaMetadataExtractor
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.core.transfer.BackupSessionTracker
 import com.drdisagree.teledrive.data.local.dao.BackupDao
 import com.drdisagree.teledrive.data.local.dao.FileDao
@@ -25,6 +26,7 @@ import com.drdisagree.teledrive.domain.model.BackupSession
 import com.drdisagree.teledrive.domain.model.BackupSessionStatus
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.BackupTrigger
+import com.drdisagree.teledrive.domain.model.Exclusion
 import com.drdisagree.teledrive.domain.model.ExclusionType
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.TransferState
@@ -39,11 +41,16 @@ import com.drdisagree.teledrive.domain.usecase.ExclusionCandidate
 import com.drdisagree.teledrive.domain.usecase.ExistingBackupRecord
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class BackupRepositoryImpl(
@@ -67,14 +74,24 @@ class BackupRepositoryImpl(
 ) : BackupRepository {
 
     private val scanLock = Mutex()
+    private val _scanProgress = MutableStateFlow(BackupScanProgress())
+    override val scanProgress: StateFlow<BackupScanProgress> = _scanProgress.asStateFlow()
 
     override fun observeActiveSession(): Flow<BackupSession?> =
         backupDao.observeActiveSession().map { it?.toDomain() }
 
     override fun observeLastBackupAt(chatId: Long?): Flow<Long?> = backupDao.observeLastBackupAt(chatId)
 
-    override suspend fun startBackup(trigger: BackupTrigger): AppResult<String?> =
-        withContext(dispatchers.io) { scanLock.withLock { runBackup(trigger) } }
+    override suspend fun startBackup(trigger: BackupTrigger): AppResult<String?> {
+        if (!scanLock.tryLock()) return AppResult.Failure(AppError.BackupAlreadyRunning)
+
+        return try {
+            withContext(dispatchers.io) { runBackup(trigger) }
+        } finally {
+            _scanProgress.value = BackupScanProgress()
+            scanLock.unlock()
+        }
+    }
 
     private suspend fun runBackup(trigger: BackupTrigger): AppResult<String?> {
         if (backupDao.activeSession() != null) {
@@ -96,6 +113,8 @@ class BackupRepositoryImpl(
         backupDao.deleteOrphanedRecords()
         val exclusionsByChat = channels.associate { it.chatId to exclusionRepository.getEnabled(it.chatId) }
         val maxSizeBytes = prefs.backupMaxFileSizeMb.toLong() * 1024 * 1024
+
+        _scanProgress.value = BackupScanProgress(running = true)
 
         val candidates = mutableListOf<Pair<File, Long>>()
         val replacingCandidates = mutableSetOf<Pair<File, Long>>()
@@ -126,6 +145,13 @@ class BackupRepositoryImpl(
                         if (folderPath in channel.replacingBackupFolders) {
                             replacingCandidates.add(candidate)
                         }
+                        if (candidates.size % PROGRESS_STEP == 0) {
+                            _scanProgress.value = BackupScanProgress(
+                                running = true,
+                                scannedFiles = candidates.size,
+                                totalFiles = 0
+                            )
+                        }
                     }
             }
         }
@@ -134,65 +160,78 @@ class BackupRepositoryImpl(
             return AppResult.Failure(AppError.BackupFoldersUnreadable)
         }
 
+        val totalFiles = candidates.size
+        _scanProgress.value = BackupScanProgress(
+            running = true,
+            scannedFiles = 0,
+            totalFiles = totalFiles
+        )
+
+        val scanDispatcher = dispatchers.io.limitedParallelism(SCAN_PARALLELISM)
         var totalBytes = 0L
         var skipped = 0
+        var processed = 0
+        var sessionId: String? = null
         val reasons = mutableMapOf<BackupDecision, Int>()
-        val toBackup = mutableListOf<Pair<File, Long>>()
-        val replacedVersions = mutableMapOf<Pair<File, Long>, String>()
-        for (entry in candidates) {
-            val (candidate, chatId) = entry
-            if (backupDao.recordByPath(candidate.absolutePath, chatId) == null &&
-                (adoptLinkedUpload(candidate, chatId) ||
-                        reviveTrashedUpload(candidate, chatId) ||
-                        adoptUploadedCopy(candidate, chatId))
-            ) {
-                skipped++
-                continue
+
+        for (chunk in candidates.chunked(SCAN_BATCH)) {
+            if (sessionId?.let { isCancelled(it) } == true) return AppResult.Success(null)
+
+            val outcomes = coroutineScope {
+                chunk.map { entry ->
+                    async(scanDispatcher) {
+                        scanCandidate(entry, exclusionsByChat, maxSizeBytes, replacingCandidates)
+                    }
+                }.awaitAll()
             }
 
-            val record = backupDao.recordByPath(candidate.absolutePath, chatId)
-            val knownHash = record?.contentHash ?: record?.fileId?.let { fileDao.byId(it)?.contentHash }
-            var currentHash: String? = null
-            val mime = MimeTypes.fromFileName(candidate.name)
+            val toBackup = mutableListOf<Pair<Pair<File, Long>, ScanOutcome>>()
+            for ((entry, outcome) in chunk.zip(outcomes)) {
+                when {
+                    outcome.adopted -> skipped++
+                    outcome.toBackup -> {
+                        toBackup += entry to outcome
+                        totalBytes += outcome.bytes
+                    }
 
-            val decision = decideBackupAction(
-                candidate = ExclusionCandidate(
-                    absolutePath = candidate.absolutePath,
-                    sizeBytes = candidate.length(),
-                    mimeType = mime,
-                    isHidden = candidate.name.startsWith('.')
-                ),
-                modifiedAt = candidate.lastModified(),
-                existingRecord = record?.let {
-                    ExistingBackupRecord(
-                        it.sizeBytes, it.modifiedAt, knownHash
-                    )
-                },
-                exclusions = exclusionsByChat[chatId].orEmpty(),
-                maxFileSizeBytes = maxSizeBytes,
-                contentHashProvider = { Hashing.sha256(candidate).also { hash -> currentHash = hash } }
+                    else -> {
+                        skipped++
+                        outcome.reason?.let { reasons[it] = (reasons[it] ?: 0) + 1 }
+                    }
+                }
+            }
+
+            processed += chunk.size
+            _scanProgress.value = BackupScanProgress(
+                running = true,
+                scannedFiles = processed,
+                totalFiles = totalFiles
             )
 
-            val hashed = currentHash
-            if (decision == BackupDecision.SKIP_UNCHANGED && record != null && hashed != null) {
-                backupDao.upsertRecord(
-                    record.copy(modifiedAt = candidate.lastModified(), contentHash = hashed)
-                )
+            if (toBackup.isEmpty()) continue
+
+            val id = sessionId ?: createSession(trigger, toBackup.size, skipped, totalBytes)
+                .also { sessionId = it }
+
+            for (batch in toBackup.chunked(ENQUEUE_BATCH)) {
+                if (isCancelled(id)) return AppResult.Success(null)
+
+                val fileIds = batch.mapNotNull { (entry, outcome) ->
+                    val (source, chatId) = entry
+                    if (!source.isFile || source.length() <= 0) return@mapNotNull null
+                    outcome.replacedFileId?.let { trashReplacedVersion(it, source) }
+                    registerFile(source, backupFolderIdFor(source, chatId), chatId)
+                }
+
+                transferRepository.enqueueBackupBatch(fileIds, id)
             }
 
-            if (decision == BackupDecision.BACKUP) {
-                toBackup.add(entry)
-                totalBytes += candidate.length()
-                if (entry in replacingCandidates) {
-                    record?.fileId?.let { replacedVersions[entry] = it }
-                }
-            } else {
-                skipped++
-                reasons[decision] = (reasons[decision] ?: 0) + 1
-            }
+            backupDao.setSkippedFiles(id, skipped)
+            backupSessionTracker.refresh(id)
         }
 
-        if (toBackup.isEmpty()) {
+        val id = sessionId
+        if (id == null) {
             SafeLog.d(
                 TAG,
                 "Backup scan: nothing to do, $skipped of ${candidates.size} skipped, " +
@@ -201,35 +240,101 @@ class BackupRepositoryImpl(
             return AppResult.Success(null)
         }
 
+        backupDao.setSkippedFiles(id, skipped)
+        backupSessionTracker.refresh(id)
+        if (isCancelled(id)) return AppResult.Success(null)
+
+        return AppResult.Success(id)
+    }
+
+    private data class ScanOutcome(
+        val adopted: Boolean = false,
+        val toBackup: Boolean = false,
+        val reason: BackupDecision? = null,
+        val bytes: Long = 0L,
+        val replacedFileId: String? = null
+    )
+
+    /**
+     * Resolves one candidate on the scan workers. Adoption writes are serialized by Room's single
+     * writer connection while SHA-256 comparisons of already uploaded files run in parallel.
+     */
+    private suspend fun scanCandidate(
+        entry: Pair<File, Long>,
+        exclusionsByChat: Map<Long, List<Exclusion>>,
+        maxSizeBytes: Long,
+        replacingCandidates: Set<Pair<File, Long>>
+    ): ScanOutcome {
+        val (candidate, chatId) = entry
+        val record = backupDao.recordByPath(candidate.absolutePath, chatId)
+        if (record == null &&
+            (adoptLinkedUpload(candidate, chatId) ||
+                    reviveTrashedUpload(candidate, chatId) ||
+                    adoptUploadedCopy(candidate, chatId))
+        ) {
+            return ScanOutcome(adopted = true)
+        }
+
+        val knownHash = record?.contentHash ?: record?.fileId?.let { fileDao.byId(it)?.contentHash }
+        var currentHash: String? = null
+        val mime = MimeTypes.fromFileName(candidate.name)
+
+        val decision = decideBackupAction(
+            candidate = ExclusionCandidate(
+                absolutePath = candidate.absolutePath,
+                sizeBytes = candidate.length(),
+                mimeType = mime,
+                isHidden = candidate.name.startsWith('.')
+            ),
+            modifiedAt = candidate.lastModified(),
+            existingRecord = record?.let {
+                ExistingBackupRecord(
+                    it.sizeBytes, it.modifiedAt, knownHash
+                )
+            },
+            exclusions = exclusionsByChat[chatId].orEmpty(),
+            maxFileSizeBytes = maxSizeBytes,
+            contentHashProvider = { Hashing.sha256(candidate).also { hash -> currentHash = hash } }
+        )
+
+        val hashed = currentHash
+        if (decision == BackupDecision.SKIP_UNCHANGED && record != null && hashed != null) {
+            backupDao.upsertRecord(
+                record.copy(modifiedAt = candidate.lastModified(), contentHash = hashed)
+            )
+        }
+
+        if (decision == BackupDecision.BACKUP) {
+            return ScanOutcome(
+                toBackup = true,
+                bytes = candidate.length(),
+                replacedFileId = if (entry in replacingCandidates) record?.fileId else null
+            )
+        }
+        return ScanOutcome(reason = decision)
+    }
+
+    private suspend fun createSession(
+        trigger: BackupTrigger,
+        totalFiles: Int,
+        skippedFiles: Int,
+        totalBytes: Long
+    ): String {
         val session = BackupSessionEntity(
             id = UUID.randomUUID().toString(),
             trigger = trigger,
             status = BackupSessionStatus.RUNNING,
-            totalFiles = toBackup.size,
-            skippedFiles = skipped,
+            totalFiles = totalFiles,
+            skippedFiles = skippedFiles,
             totalBytes = totalBytes,
             startedAt = System.currentTimeMillis()
         )
         backupDao.upsertSession(session)
-
-        for (batch in toBackup.chunked(ENQUEUE_BATCH)) {
-            val fileIds = batch.mapNotNull { entry ->
-                val (source, chatId) = entry
-                if (!source.isFile || source.length() <= 0) return@mapNotNull null
-                replacedVersions[entry]?.let { trashReplacedVersion(it, source) }
-                registerFile(source, backupFolderIdFor(source, chatId), chatId)
-            }
-
-            transferRepository.enqueueBackupBatch(fileIds, session.id)
-        }
-
-        backupSessionTracker.refresh(session.id)
-        if (backupDao.sessionById(session.id)?.status == BackupSessionStatus.CANCELLED) {
-            return AppResult.Success(null)
-        }
-
-        return AppResult.Success(session.id)
+        return session.id
     }
+
+    private suspend fun isCancelled(sessionId: String): Boolean =
+        backupDao.sessionById(sessionId)?.status == BackupSessionStatus.CANCELLED
 
     private suspend fun trashReplacedVersion(fileId: String, source: File) {
         val previous = fileDao.byId(fileId) ?: return
@@ -495,5 +600,8 @@ class BackupRepositoryImpl(
     companion object {
         private const val TAG = "BackupRepository"
         private const val ENQUEUE_BATCH = 500
+        private const val SCAN_BATCH = 128
+        private const val SCAN_PARALLELISM = 4
+        private const val PROGRESS_STEP = 250
     }
 }

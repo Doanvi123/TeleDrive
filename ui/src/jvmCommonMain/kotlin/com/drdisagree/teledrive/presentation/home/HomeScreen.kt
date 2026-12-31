@@ -124,6 +124,7 @@ fun HomeScreen(
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     var lastConnectionStatus by remember { mutableStateOf<ConnectionStatus?>(null) }
     val scanning by viewModel.scanning.collectAsStateWithLifecycle()
+    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
 
     var shownSync by remember { mutableStateOf(pendingSync) }
@@ -292,6 +293,7 @@ fun HomeScreen(
                             BackupCard(
                                 state = state,
                                 scanning = scanning,
+                                scanProgress = scanProgress,
                                 onChooseFolders = onOpenBackupSettings,
                                 onScanNow = viewModel::scanNow,
                                 onBackUpPending = viewModel::backUpPending,

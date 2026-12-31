@@ -345,6 +345,7 @@ fun UploadHomeScreen(
                     BackupCard(
                         state = state.home,
                         scanning = state.scanning,
+                        scanProgress = state.scanProgress,
                         onChooseFolders = onOpenSettings,
                         onScanNow = viewModel::backupNow,
                         onBackUpPending = viewModel::backUpPending,

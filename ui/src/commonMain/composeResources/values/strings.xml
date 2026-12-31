@@ -318,6 +318,8 @@
     <string name="home_saving_folder_changes">Folder changes waiting</string>
     <string name="home_scan_now">Scan now</string>
     <string name="home_scanning">Scanning…</string>
+    <string name="home_scanning_progress">Scanning %1$d/%2$d files…</string>
+    <string name="home_scanning_found">Scanning… %1$d files found</string>
     <string name="home_sync_now">Sync now</string>
     <string name="home_section_favorites">Favorites</string>
     <string name="home_see_all">See all</string>
@@ -1014,6 +1016,7 @@
 
     <!-- Snackbar messages -->
     <string name="message_backing_up_new_folder">Backing up new folder</string>
+    <string name="message_scanning_new_folder">Scanning new folder…</string>
     <string name="message_cache_cleared">Cache cleared</string>
     <string name="message_created_drive">Created %1$s</string>
     <string name="message_download_queued">Download queued</string>

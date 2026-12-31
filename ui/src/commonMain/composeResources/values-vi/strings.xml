@@ -297,6 +297,8 @@
     <string name="home_saving_folder_changes">Thay đổi thư mục đang chờ</string>
     <string name="home_scan_now">Quét ngay</string>
     <string name="home_scanning">Đang quét…</string>
+    <string name="home_scanning_progress">Đang quét %1$d/%2$d tệp…</string>
+    <string name="home_scanning_found">Đang quét… đã thấy %1$d tệp</string>
     <string name="home_sync_now">Đồng bộ ngay</string>
     <string name="home_section_favorites">Mục yêu thích</string>
     <string name="home_see_all">Xem tất cả</string>
@@ -992,6 +994,7 @@
 
     <!-- Snackbar messages -->
     <string name="message_backing_up_new_folder">Đang sao lưu thư mục mới</string>
+    <string name="message_scanning_new_folder">Đang quét thư mục mới…</string>
     <string name="message_cache_cleared">Đã xóa bộ nhớ đệm</string>
     <string name="message_created_drive">Đã tạo %1$s</string>
     <string name="message_download_queued">Đã thêm vào hàng chờ tải xuống</string>

@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramLimits
 import com.drdisagree.teledrive.core.crypto.SecureFileDeleter
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.core.transfer.CountingBackupSessionTracker
 import com.drdisagree.teledrive.core.transfer.MissingSourceCleaner
 import com.drdisagree.teledrive.core.transfer.PartUploader
@@ -455,6 +456,36 @@ class BackupScanTest {
         assertTrue(result is AppResult.Success)
         val sessionId = (result as AppResult.Success).value!!
         assertEquals(300, database.transferDao().bySession(sessionId).size)
+    }
+
+    @Test
+    fun `scan progress reports the file count and resets when the scan ends`() = runBlocking {
+        repeat(300) { index -> File(media, "progress-$index.jpg").writeText("p-$index") }
+        val blocked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val repository = backups(
+            exclude = null,
+            onRevive = {
+                if (calls.incrementAndGet() == 129) {
+                    blocked.complete(Unit)
+                    release.await()
+                }
+            }
+        )
+
+        val scan = async(Dispatchers.Default) { repository.startBackup(BackupTrigger.MANUAL) }
+        withTimeout(30_000) { blocked.await() }
+
+        val progress = repository.scanProgress.value
+        assertTrue(progress.running)
+        assertEquals(300, progress.totalFiles)
+        assertTrue(progress.scannedFiles >= 128)
+
+        release.complete(Unit)
+        withTimeout(60_000) { scan.await() }
+
+        assertEquals(BackupScanProgress(), repository.scanProgress.value)
     }
 
     @Test

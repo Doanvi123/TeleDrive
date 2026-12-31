@@ -11,6 +11,7 @@ import com.drdisagree.teledrive.core.network.NetworkStatus
 import com.drdisagree.teledrive.core.power.PowerMonitor
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.core.transfer.BackupGate
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.entity.HomeAggregates
 import com.drdisagree.teledrive.data.repository.ActiveChannel
@@ -89,7 +90,8 @@ data class UploadUiState(
     val activeTransferCount: Int = 0,
     val failedTransferCount: Int = 0,
     val transferProgress: TransferProgress = TransferProgress(),
-    val scanning: Boolean = false
+    val scanning: Boolean = false,
+    val scanProgress: BackupScanProgress = BackupScanProgress()
 )
 
 /**
@@ -186,7 +188,8 @@ class UploadViewModel(
         val active: BackupSession?,
         val lastBackupAt: Long?,
         val syncing: Boolean,
-        val scanning: Boolean
+        val scanning: Boolean,
+        val scanProgress: BackupScanProgress
     )
 
     private data class EnvironmentSlice(
@@ -232,9 +235,10 @@ class UploadViewModel(
             backupRepository.observeLastBackupAt(chatId)
         },
         syncRepository.syncing,
-        _scanning
-    ) { session, lastBackupAt, syncing, scanning ->
-        BackupSlice(session, lastBackupAt, syncing, scanning)
+        _scanning,
+        backupRepository.scanProgress
+    ) { session, lastBackupAt, syncing, scanning, scanProgress ->
+        BackupSlice(session, lastBackupAt, syncing, scanning, scanProgress)
     }
 
     private val environment: Flow<EnvironmentSlice> = combine(
@@ -285,7 +289,8 @@ class UploadViewModel(
             activeTransferCount = transfers.activeCount,
             failedTransferCount = transfers.failedCount,
             transferProgress = transfers.progress,
-            scanning = backup.scanning
+            scanning = backup.scanning || backup.scanProgress.running,
+            scanProgress = backup.scanProgress
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UploadUiState())
 
@@ -411,7 +416,7 @@ class UploadViewModel(
     }
 
     fun backupNow() {
-        if (_scanning.value) return
+        if (_scanning.value || backupRepository.scanProgress.value.running) return
         if (guardBlocked()) {
             _showGuardDialog.value = true
             return
