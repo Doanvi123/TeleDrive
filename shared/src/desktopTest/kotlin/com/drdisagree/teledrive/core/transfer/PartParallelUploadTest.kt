@@ -123,7 +123,7 @@ class PartParallelUploadTest {
                 entity(),
                 source,
                 CHAT,
-                manifest(),
+                manifest().copy(encrypted = true),
                 encrypt = true,
                 partSize = 40,
                 partConcurrency = 2

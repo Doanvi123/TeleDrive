@@ -158,7 +158,8 @@ class PartUploader(
                                 partCount = partCount,
                                 partIndex = index,
                                 partOffset = plainOffset,
-                                partSize = plainSize
+                                partSize = plainSize,
+                                encrypted = encrypt
                             )
                             val partName = if (encrypt) {
                                 FileParts.nameFor(entity.id, index)
@@ -308,7 +309,8 @@ class PartUploader(
                     partCount = partCount,
                     partIndex = index,
                     partOffset = plainOffset,
-                    partSize = plainSize
+                    partSize = plainSize,
+                    encrypted = encrypt
                 )
                 val partName = if (encrypt) {
                     FileParts.nameFor(entity.id, index)
