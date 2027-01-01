@@ -853,6 +853,7 @@
     <string name="settings_link_previews">Xem trước liên kết</string>
     <string name="settings_link_previews_subtitle">Telegram lấy tiêu đề và hình ảnh cho các liên kết đã lưu</string>
     <string name="settings_parallel_transfers">Số tệp truyền cùng lúc</string>
+    <string name="settings_parallel_parts">Số phần song song mỗi tệp</string>
     <string name="settings_proxy">Proxy</string>
     <string name="settings_proxy_subtitle">Kết nối Telegram ở nơi bị chặn</string>
     <string name="settings_retry_attempts">Số lần thử lại</string>

@@ -448,7 +448,10 @@ class TransferExecutor(
                 manifest,
                 encrypt,
                 previewPath,
-                partSize
+                partSize,
+                partConcurrency = settingsRepository.preferences.first()
+                    .partUploadConcurrency
+                    .coerceIn(1, PartUploader.MAX_PART_CONCURRENCY)
             )
                 .collect { event ->
                     currentCoroutineContext().ensureActive()

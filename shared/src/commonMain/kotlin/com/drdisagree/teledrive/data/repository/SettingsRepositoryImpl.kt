@@ -203,6 +203,8 @@ class SettingsRepositoryImpl(
                 ?: defaults.failureNotifications,
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
                 ?: defaults.transferConcurrency,
+            partUploadConcurrency = this[PreferenceKeys.PART_UPLOAD_CONCURRENCY]
+                ?: defaults.partUploadConcurrency,
             transferRetryCount = this[PreferenceKeys.TRANSFER_RETRY_COUNT]
                 ?: defaults.transferRetryCount,
             allowMeteredTransfers = this[PreferenceKeys.ALLOW_METERED_TRANSFERS]
@@ -289,6 +291,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.BACKUP_NOTIFICATIONS] = prefs.backupNotifications
         this[PreferenceKeys.FAILURE_NOTIFICATIONS] = prefs.failureNotifications
         this[PreferenceKeys.TRANSFER_CONCURRENCY] = prefs.transferConcurrency
+        this[PreferenceKeys.PART_UPLOAD_CONCURRENCY] = prefs.partUploadConcurrency
         this[PreferenceKeys.TRANSFER_RETRY_COUNT] = prefs.transferRetryCount
         this[PreferenceKeys.ALLOW_METERED_TRANSFERS] = prefs.allowMeteredTransfers
         this[PreferenceKeys.DEBUG_LOGGING] = prefs.debugLogging

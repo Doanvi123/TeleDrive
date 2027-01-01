@@ -70,6 +70,7 @@ data class UserPreferences(
     val failureNotifications: Boolean = true,
 
     val transferConcurrency: Int = 2,
+    val partUploadConcurrency: Int = 2,
     val transferRetryCount: Int = 3,
     val allowMeteredTransfers: Boolean = true,
     val debugLogging: Boolean = false,

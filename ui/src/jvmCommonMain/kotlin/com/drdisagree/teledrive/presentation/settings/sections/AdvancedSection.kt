@@ -22,6 +22,7 @@ import com.drdisagree.teledrive.resources.settings_debug_logging
 import com.drdisagree.teledrive.resources.settings_group_debugging
 import com.drdisagree.teledrive.resources.settings_group_network
 import com.drdisagree.teledrive.resources.settings_group_transfers
+import com.drdisagree.teledrive.resources.settings_parallel_parts
 import com.drdisagree.teledrive.resources.settings_parallel_transfers
 import com.drdisagree.teledrive.resources.settings_proxy
 import com.drdisagree.teledrive.resources.settings_proxy_subtitle
@@ -76,6 +77,18 @@ internal fun AdvancedSection(
                 range = 1..6,
                 onChange = { value ->
                     viewModel.update { it.copy(transferConcurrency = value) }
+                }
+            )
+        }
+
+        add {
+            SettingsSliderRow(
+                icon = Icons.Filled.SwapVert,
+                title = stringResource(Res.string.settings_parallel_parts),
+                value = prefs.partUploadConcurrency,
+                range = 1..3,
+                onChange = { value ->
+                    viewModel.update { it.copy(partUploadConcurrency = value) }
                 }
             )
         }
