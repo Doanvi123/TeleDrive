@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.core.power.PowerMonitor
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.core.telegram.TelegramUser
 import com.drdisagree.teledrive.core.transfer.BackupGate
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.core.transfer.MaintenanceScheduler
 import com.drdisagree.teledrive.core.transfer.TransferScheduler
 import com.drdisagree.teledrive.core.update.UpdateChecker
@@ -36,7 +37,9 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.about_no_update
 import com.drdisagree.teledrive.resources.about_update_check_failed
 import com.drdisagree.teledrive.resources.files_removed_local_copies
+import com.drdisagree.teledrive.resources.home_nothing_new_to_back_up
 import com.drdisagree.teledrive.resources.message_backing_up_new_folder
+import com.drdisagree.teledrive.resources.message_scanning_new_folder
 import com.drdisagree.teledrive.resources.message_cache_cleared
 import com.drdisagree.teledrive.resources.message_key_backup_saved
 import com.drdisagree.teledrive.resources.message_key_restored
@@ -181,14 +184,28 @@ class SettingsViewModel(
     )
 
     private suspend fun scanForNewBackupWork() {
-        when (val result = backupRepository.startBackup(BackupTrigger.MANUAL)) {
-            is AppResult.Success -> result.value?.let {
-                _messages.tryEmit(UiText.Resource(Res.string.message_backing_up_new_folder))
-            }
+        if (backupRepository.scanProgress.value.running) {
+            _messages.tryEmit(AppError.BackupAlreadyRunning.toUiText())
+            return
+        }
 
-            is AppResult.Failure -> Unit
+        _messages.tryEmit(UiText.Resource(Res.string.message_scanning_new_folder))
+        when (val result = backupRepository.startBackup(BackupTrigger.MANUAL)) {
+            is AppResult.Success -> _messages.tryEmit(
+                UiText.Resource(
+                    if (result.value != null) {
+                        Res.string.message_backing_up_new_folder
+                    } else {
+                        Res.string.home_nothing_new_to_back_up
+                    }
+                )
+            )
+
+            is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
         }
     }
+
+    val scanProgress: StateFlow<BackupScanProgress> = backupRepository.scanProgress
 
     private suspend fun rescheduleWork() {
         val prefs = settingsRepository.preferences.first()
@@ -292,7 +309,12 @@ class SettingsViewModel(
 
             when (result) {
                 is AppResult.Success -> {
-                    if (enableEncryption) channelRepository.setEncryptUploads(chatId, true)
+                    if (enableEncryption) {
+                        channelRepository.setEncryptUploads(chatId, true)
+                        settingsRepository.update {
+                            it.copy(unencryptedUploadDrives = it.unencryptedUploadDrives - chatId)
+                        }
+                    }
                     _messages.tryEmit(UiText.Resource(Res.string.message_key_backup_saved))
                 }
 
@@ -344,9 +366,16 @@ class SettingsViewModel(
             when (result) {
                 is AppResult.Success -> {
                     if (result.value) {
-                        if (enableEncryption) channelRepository.setEncryptUploads(chatId, true)
+                        if (enableEncryption) {
+                            channelRepository.setEncryptUploads(chatId, true)
+                            settingsRepository.update {
+                                it.copy(unencryptedUploadDrives = it.unencryptedUploadDrives - chatId)
+                            }
+                        }
                         _messages.tryEmit(UiText.Resource(Res.string.message_key_restored))
-                        syncRepository.fullResync()
+                        viewModelScope.launch(Dispatchers.IO) {
+                            syncRepository.fullResync()
+                        }
                     } else {
                         _messages.tryEmit(UiText.Resource(Res.string.message_wrong_passphrase))
                     }

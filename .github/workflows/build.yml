@@ -39,7 +39,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Run tests
-        run: ./gradlew :shared:desktopTest :ui:desktopTest :desktop:test testDebugUnitTest
+        run: ./gradlew :shared:desktopTest :ui:desktopTest :desktop:test :android:testFullDebugUnitTest :android:testUploadDebugUnitTest
 
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -85,5 +85,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: TeleDrive-android
-          path: android/build/outputs/apk/debug/*-universal-debug.apk
+          path: android/build/outputs/apk/full/debug/*-universal-debug.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TeleDriveUpload-android
+          path: android/build/outputs/apk/upload/debug/*-universal-debug.apk
           if-no-files-found: error

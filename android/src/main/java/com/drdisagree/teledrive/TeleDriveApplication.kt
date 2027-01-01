@@ -98,7 +98,7 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
                 wifiOnly = prefs.backupWifiOnly,
                 chargingOnly = prefs.backupChargingOnly,
                 instantBackup = prefs.instantBackupEnabled,
-                updateChecks = prefs.updateCheckEnabled
+                updateChecks = prefs.updateCheckEnabled && BuildConfig.EDITION != "upload"
             )
         }
     }

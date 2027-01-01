@@ -160,7 +160,9 @@ class TransferExecutor(
         val uploadSize = sourceFile.length()
         val sizeChanged = entity.sizeBytes != uploadSize
         val previousIcon = entity.iconFileId
-        val willSplit = splitsIntoParts(entity, sourceFile, encrypt)
+        val sealedSize = if (encrypt) streamCrypto.storedSize(uploadSize) else uploadSize
+        val plan = uploadPlan(entity, uploadSize, sealedSize)
+        val willSplit = plan.split
         val hashDuringSeal = encrypt && !willSplit
 
         var stagingFile: File? = null
@@ -240,6 +242,7 @@ class TransferExecutor(
             fileDao.setBackupState(entity.id, BackupState.UPLOADING)
 
             if (willSplit) {
+                fileDao.setPartSizeBytes(entity.id, plan.partSize)
                 return uploadInParts(
                     transfer = transfer,
                     entity = entity,
@@ -251,7 +254,8 @@ class TransferExecutor(
                     contentHash = contentHash,
                     supersededMessageId = supersededMessageId,
                     previewPath = previewPath,
-                    preview = preview
+                    preview = preview,
+                    partSize = plan.partSize
                 )
             }
 
@@ -396,23 +400,26 @@ class TransferExecutor(
     }
 
     /**
-     * A file already split stays split; the limit is checked against the sealed size, which grows
-     * by a frame header per megabyte.
+     * A file already split stays split with its own part size; an existing single document keeps
+     * the old limit-only rule; a new upload splits above 256 MB (or the Telegram limit).
      */
-    private suspend fun splitsIntoParts(
+    private suspend fun uploadPlan(
         entity: FileEntity,
-        source: File,
-        encrypt: Boolean
-    ): Boolean {
-        if (filePartDao.countOf(entity.id) > 0) return true
-
+        plainSize: Long,
+        uploadSize: Long
+    ): FileParts.UploadPlan {
         val limit = runCatching { telegramClient.getLimits() }
             .getOrDefault(TelegramLimits.REGULAR)
             .maxFileBytes
 
-        val plainSize = source.length()
-        val uploadSize = if (encrypt) streamCrypto.storedSize(plainSize) else plainSize
-        return FileParts.splits(uploadSize, limit)
+        return FileParts.planUpload(
+            existingPartCount = filePartDao.countOf(entity.id),
+            hasRemoteCopy = entity.messageId != null,
+            storedPartSize = entity.partSizeBytes,
+            uploadSize = uploadSize,
+            limitBytes = limit,
+            plainSize = plainSize
+        )
     }
 
     private suspend fun uploadInParts(
@@ -426,14 +433,26 @@ class TransferExecutor(
         contentHash: String?,
         supersededMessageId: Long?,
         previewPath: String?,
-        preview: PendingPreview
+        preview: PendingPreview,
+        partSize: Long
     ): TransferOutcome {
         val ticker = ProgressTicker().apply { start(0, System.currentTimeMillis()) }
         var outcome: TransferOutcome =
             TransferOutcome.Failed(messages.uploadEnded)
 
         return try {
-            partUploader.upload(entity, sourceFile, chatId, manifest, encrypt, previewPath)
+            partUploader.upload(
+                entity,
+                sourceFile,
+                chatId,
+                manifest,
+                encrypt,
+                previewPath,
+                partSize,
+                partConcurrency = settingsRepository.preferences.first()
+                    .partUploadConcurrency
+                    .coerceIn(1, PartUploader.MAX_PART_CONCURRENCY)
+            )
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -610,7 +629,7 @@ class TransferExecutor(
         if (free != null && free < needed + SPACE_MARGIN_BYTES) {
             return TransferOutcome.Failed(messages.destinationFull(needed))
         }
-        val cacheNeeded = FileParts.PART_SIZE + SPACE_MARGIN_BYTES
+        val cacheNeeded = (entity.partSizeBytes ?: FileParts.LEGACY_PART_SIZE) + SPACE_MARGIN_BYTES
         if (storagePaths.filesDir.usableSpace in 1 until cacheNeeded) {
             return TransferOutcome.Failed(messages.cacheFull(cacheNeeded))
         }

@@ -10,6 +10,7 @@ import com.drdisagree.teledrive.core.power.PowerMonitor
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.core.security.AppLockManager
 import com.drdisagree.teledrive.core.transfer.BackupGate
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.repository.ActiveChannel
@@ -80,7 +81,10 @@ class HomeViewModel(
     private val _scanning = MutableStateFlow(false)
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
 
-    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+    val scanning: StateFlow<Boolean> = combine(_scanning, backupRepository.scanProgress) { busy, scan ->
+        busy || scan.running
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    val scanProgress: StateFlow<BackupScanProgress> = backupRepository.scanProgress
     val messages: SharedFlow<UiText> = _messages.asSharedFlow()
 
     private val activeDrive: Flow<DriveChannel?> = activeChannel.observe()
@@ -303,7 +307,7 @@ class HomeViewModel(
     }
 
     fun scanNow() {
-        if (_scanning.value) return
+        if (_scanning.value || backupRepository.scanProgress.value.running) return
 
         viewModelScope.launch {
             _scanning.value = true

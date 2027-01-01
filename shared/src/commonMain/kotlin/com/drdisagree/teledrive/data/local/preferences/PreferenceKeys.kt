@@ -37,6 +37,7 @@ object PreferenceKeys {
     val ENCRYPT_THUMBNAILS = booleanPreferencesKey("encrypt_thumbnails")
     val KEY_BACKUP_CREATED = booleanPreferencesKey("key_backup_created")
     val FOLDER_OWNERSHIP_REPAIRED = booleanPreferencesKey("folder_ownership_repaired")
+    val UNENCRYPTED_UPLOAD_DRIVES = stringSetPreferencesKey("unencrypted_upload_drives")
 
     val THEME = stringPreferencesKey("theme")
     val LANGUAGE = stringPreferencesKey("language")
@@ -83,6 +84,7 @@ object PreferenceKeys {
     val FAILURE_NOTIFICATIONS = booleanPreferencesKey("failure_notifications")
 
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
+    val PART_UPLOAD_CONCURRENCY = intPreferencesKey("part_upload_concurrency")
     val TRANSFER_RETRY_COUNT = intPreferencesKey("transfer_retry_count")
     val ALLOW_METERED_TRANSFERS = booleanPreferencesKey("allow_metered_transfers")
     val DEBUG_LOGGING = booleanPreferencesKey("debug_logging")

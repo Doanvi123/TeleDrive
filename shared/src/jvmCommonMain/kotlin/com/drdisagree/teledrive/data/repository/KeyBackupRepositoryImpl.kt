@@ -19,7 +19,10 @@ import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.domain.repository.KeyBackupRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class KeyBackupRepositoryImpl(
     private val storagePaths: AppStoragePaths,
@@ -31,6 +34,9 @@ class KeyBackupRepositoryImpl(
     private val settingsRepository: SettingsRepository,
     private val manifestCodec: ManifestCodec
 ) : KeyBackupRepository {
+
+    /** Remembers the backup document found while loading its hint so restore does not rescan. */
+    private val backupCache = ConcurrentHashMap<Long, RemoteDocument>()
 
     override suspend fun createBackup(
         chatId: Long,
@@ -51,7 +57,9 @@ class KeyBackupRepositoryImpl(
 
         val result = replaceBackup(
             chatId = chatId,
-            blob = keyBackupCodec.encode(key, passphrase, hint, ownKey = true),
+            blob = withContext(Dispatchers.Default) {
+                keyBackupCodec.encode(key, passphrase, hint, ownKey = true)
+            },
             ownKey = true,
             previous = previous
         )
@@ -77,7 +85,9 @@ class KeyBackupRepositoryImpl(
 
         val result = replaceBackup(
             chatId = chatId,
-            blob = keyBackupCodec.encode(contentKey, passphrase, hint),
+            blob = withContext(Dispatchers.Default) {
+                keyBackupCodec.encode(contentKey, passphrase, hint)
+            },
             ownKey = false,
             previous = previous
         )
@@ -99,8 +109,9 @@ class KeyBackupRepositoryImpl(
         runTelegram {
             val blob = backupFor(chatId)?.let { download(it) }
                 ?: return@runTelegram AppResult.Failure(AppError.NotFound)
-            val key = keyBackupCodec.decode(blob, passphrase)
-                ?: return@runTelegram AppResult.Success(false)
+            val key = withContext(Dispatchers.Default) {
+                keyBackupCodec.decode(blob, passphrase)
+            } ?: return@runTelegram AppResult.Success(false)
 
             if (keyBackupCodec.readInfo(blob)?.ownKey == true) {
                 driveKeys.store(driveKeys.ownAlias(chatId), key)
@@ -130,6 +141,7 @@ class KeyBackupRepositoryImpl(
         }
 
         previous?.let { runCatching { telegramClient.deleteMessages(chatId, listOf(it.messageId)) } }
+        backupCache.clear()
         return AppResult.Success(Unit)
     }
 
@@ -165,12 +177,18 @@ class KeyBackupRepositoryImpl(
         others.forEach { other -> runCatching { upload(other, blob, ownKey = false) } }
     }
 
-    private suspend fun backupFor(chatId: Long): RemoteDocument? = when {
-        driveKeys.usesOwnKey(chatId) -> existingBackup(chatId, ownKey = true)
-        driveKeys.usesSharedKey(chatId) ->
-            existingBackup(chatId, ownKey = false) ?: sharedBackupElsewhere(chatId)
+    private suspend fun backupFor(chatId: Long): RemoteDocument? {
+        backupCache[chatId]?.let { return it }
 
-        else -> backupForUnmarkedDrive(chatId)
+        val found = when {
+            driveKeys.usesOwnKey(chatId) -> existingBackup(chatId, ownKey = true)
+            driveKeys.usesSharedKey(chatId) ->
+                existingBackup(chatId, ownKey = false) ?: sharedBackupElsewhere(chatId)
+
+            else -> backupForUnmarkedDrive(chatId)
+        }
+        if (found != null) backupCache[chatId] = found
+        return found
     }
 
     private suspend fun backupForUnmarkedDrive(chatId: Long): RemoteDocument? {
@@ -219,7 +237,9 @@ class KeyBackupRepositoryImpl(
             if (event is TelegramDownloadEvent.Completed) localPath = event.localPath
         }
 
-        val bytes = localPath?.let(::File)?.takeIf { it.exists() }?.readBytes()
+        val bytes = withContext(Dispatchers.IO) {
+            localPath?.let(::File)?.takeIf { it.exists() }?.readBytes()
+        }
         runCatching { telegramClient.deleteLocalCopy(document.remoteFileId) }
 
         return bytes

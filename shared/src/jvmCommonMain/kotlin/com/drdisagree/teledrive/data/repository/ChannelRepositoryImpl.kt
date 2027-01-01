@@ -385,7 +385,8 @@ class ChannelRepositoryImpl(
         isActive = chatId == activeId,
         isIndexed = lastOpenedAt > 0 || channelDao.fileCount(chatId) > 0,
         lastOpenedAt = lastOpenedAt,
-        lockedFiles = lockedFiles
+        lockedFiles = lockedFiles,
+        sharedKey = driveKeys.usesSharedKey(chatId)
     )
 
     private fun String.toFolderSet(): Set<String> =

@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.data.repository
 
+import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.dispatchers.DispatcherProvider
 import com.drdisagree.teledrive.core.files.AppStoragePaths
@@ -12,6 +13,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramLimits
 import com.drdisagree.teledrive.core.crypto.SecureFileDeleter
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.core.transfer.CountingBackupSessionTracker
 import com.drdisagree.teledrive.core.transfer.MissingSourceCleaner
 import com.drdisagree.teledrive.core.transfer.PartUploader
@@ -23,6 +25,7 @@ import com.drdisagree.teledrive.domain.model.BackupSessionStatus
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.DriveChannel
+import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.Exclusion
 import com.drdisagree.teledrive.domain.model.ExclusionType
 import com.drdisagree.teledrive.domain.model.PendingUploads
@@ -39,10 +42,14 @@ import com.drdisagree.teledrive.testing.testDriveKeys
 import com.drdisagree.teledrive.testing.unused
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -421,6 +428,90 @@ class BackupScanTest {
         assertNotNull(database.fileDao().byLocalPath(similar.absolutePath, TEST_CHAT))
     }
 
+    @Test
+    fun `a scan starts queueing uploads before every file is scanned`() = runBlocking {
+        repeat(300) { index -> File(media, "bulk-$index.jpg").writeText("data-$index") }
+        val blocked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val repository = backups(
+            exclude = null,
+            onRevive = {
+                if (calls.incrementAndGet() == 129) {
+                    blocked.complete(Unit)
+                    release.await()
+                }
+            }
+        )
+
+        val scan = async(Dispatchers.Default) { repository.startBackup(BackupTrigger.MANUAL) }
+        withTimeout(30_000) { blocked.await() }
+
+        val active = database.backupDao().activeSession()
+        assertNotNull("a backup session should be queued while the scan is still running", active)
+        assertTrue(database.transferDao().bySession(active!!.id).isNotEmpty())
+
+        release.complete(Unit)
+        val result = withTimeout(60_000) { scan.await() }
+        assertTrue(result is AppResult.Success)
+        val sessionId = (result as AppResult.Success).value!!
+        assertEquals(300, database.transferDao().bySession(sessionId).size)
+    }
+
+    @Test
+    fun `scan progress reports the file count and resets when the scan ends`() = runBlocking {
+        repeat(300) { index -> File(media, "progress-$index.jpg").writeText("p-$index") }
+        val blocked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val repository = backups(
+            exclude = null,
+            onRevive = {
+                if (calls.incrementAndGet() == 129) {
+                    blocked.complete(Unit)
+                    release.await()
+                }
+            }
+        )
+
+        val scan = async(Dispatchers.Default) { repository.startBackup(BackupTrigger.MANUAL) }
+        withTimeout(30_000) { blocked.await() }
+
+        val progress = repository.scanProgress.value
+        assertTrue(progress.running)
+        assertEquals(300, progress.totalFiles)
+        assertTrue(progress.scannedFiles >= 128)
+
+        release.complete(Unit)
+        withTimeout(60_000) { scan.await() }
+
+        assertEquals(BackupScanProgress(), repository.scanProgress.value)
+    }
+
+    @Test
+    fun `a second scan request fails immediately while a scan is running`() = runBlocking {
+        File(media, "one.jpg").writeText("one")
+        val blocked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repository = backups(
+            exclude = null,
+            onRevive = {
+                blocked.complete(Unit)
+                release.await()
+            }
+        )
+
+        val scan = async(Dispatchers.Default) { repository.startBackup(BackupTrigger.MANUAL) }
+        withTimeout(30_000) { blocked.await() }
+
+        val second = withTimeout(2_000) { repository.startBackup(BackupTrigger.MANUAL) }
+        assertEquals(AppResult.Failure(AppError.BackupAlreadyRunning), second)
+
+        release.complete(Unit)
+        val finished = withTimeout(30_000) { scan.await() }
+        assertTrue(finished is AppResult.Success)
+    }
+
     private fun remoteCopy(source: File, name: String, folderId: String?) = FileEntity(
         id = "remote",
         folderId = folderId,
@@ -534,7 +625,8 @@ class BackupScanTest {
         capturedAt: Long? = null,
         replacing: Boolean = false,
         otherFolders: Map<Long, File> = emptyMap(),
-        pausedChat: Long? = null
+        pausedChat: Long? = null,
+        onRevive: suspend (String) -> Unit = {}
     ) = BackupRepositoryImpl(
         backupDao = database.backupDao(),
         fileDao = database.fileDao(),
@@ -561,7 +653,10 @@ class BackupScanTest {
             override suspend fun reviveTrashedCopy(
                 localPath: String,
                 folderId: suspend () -> String?
-            ) = null
+            ): DriveFile? {
+                onRevive(localPath)
+                return null
+            }
         },
         trashRepository = object : TrashRepository by unused() {
             override suspend fun moveFilesToTrash(ids: List<String>): AppResult<Unit> {

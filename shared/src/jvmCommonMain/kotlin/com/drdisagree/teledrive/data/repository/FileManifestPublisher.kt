@@ -57,7 +57,15 @@ class FileManifestPublisher(
         )
 
         val partCount = maxOf(filePartDao.countOf(entity.id), entity.partCount)
-        return if (partCount > 1) FileParts.asFirstPart(fileManifest, partCount) else fileManifest
+        return if (partCount > 1) {
+            FileParts.asFirstPart(
+                fileManifest,
+                partCount,
+                entity.partSizeBytes ?: FileParts.LEGACY_PART_SIZE
+            )
+        } else {
+            fileManifest
+        }
     }
 
     private suspend fun publishCaption(

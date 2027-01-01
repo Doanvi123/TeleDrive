@@ -22,6 +22,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") {
+            dimension = "edition"
+            buildConfigField("String", "EDITION", "\"full\"")
+        }
+        create("upload") {
+            dimension = "edition"
+            applicationId = "com.drdisagree.teledrive.upload"
+            buildConfigField("String", "EDITION", "\"upload\"")
+        }
+    }
+
     val splitAbis = providers.gradleProperty("splitAbis").orNull?.toBoolean() ?: true
     val targetAbi = (providers.gradleProperty("abi").orNull
         ?: providers.gradleProperty("android.injected.build.abi").orNull)
@@ -109,10 +122,11 @@ androidComponents {
                 ?.identifier
                 ?: "universal"
             val extension = output.outputFileName.get().substringAfterLast('.')
+            val prefix = if (variant.flavorName == "upload") "TeleDriveUpload" else rootProject.name
 
             output.outputFileName.set(
                 output.versionName.map { version ->
-                    "${rootProject.name}-$version-$abi-${variant.buildType}.$extension"
+                    "$prefix-$version-$abi-${variant.buildType}.$extension"
                 }
             )
         }

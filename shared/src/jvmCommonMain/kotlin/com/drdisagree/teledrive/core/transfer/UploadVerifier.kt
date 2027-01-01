@@ -24,10 +24,12 @@ class UploadVerifier(
 
     suspend fun verify(source: File, pieces: List<UploadedPiece>, encrypted: Boolean): UploadCheck {
         var unverified = false
+        val split = pieces.size > 1
+        val firstPart = pieces.minByOrNull { it.plainOffset }
 
         for (piece in pieces) {
             val check = try {
-                checkPiece(source, piece, encrypted)
+                checkPiece(source, piece, encrypted, sampleContent = !split || piece === firstPart)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -45,10 +47,15 @@ class UploadVerifier(
         return if (unverified) UploadCheck.UNVERIFIED else UploadCheck.VERIFIED
     }
 
+    /**
+     * Every part's remote size is checked, but a split upload only content-samples its first part
+     * so verification stays cheap for large files.
+     */
     private suspend fun checkPiece(
         source: File,
         piece: UploadedPiece,
-        encrypted: Boolean
+        encrypted: Boolean,
+        sampleContent: Boolean
     ): UploadCheck {
         val document = telegramClient.getDocument(piece.chatId, piece.messageId)
             ?: return UploadCheck.UNVERIFIED
@@ -56,6 +63,7 @@ class UploadVerifier(
             SafeLog.w(TAG, "Uploaded ${document.sizeBytes} bytes, expected ${piece.storedSize}")
             return UploadCheck.DAMAGED
         }
+        if (!sampleContent) return UploadCheck.VERIFIED
 
         val sampleSize = minOf(StreamCrypto.CHUNK_SIZE.toLong(), piece.plainSize).toInt()
         val fetchSize = if (encrypted) {

@@ -107,8 +107,6 @@ class AppViewModel(
             if (started is AppResult.Failure) _sessionBroken.value = true
         }
 
-        checkForUpdate()
-
         updateNotices.found
             .onEach { release -> _pendingUpdate.value = release }
             .launchIn(viewModelScope)

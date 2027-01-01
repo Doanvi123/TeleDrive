@@ -7,6 +7,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import com.drdisagree.teledrive.BuildConfig
 import com.drdisagree.teledrive.core.update.UpdateCheckWorker
 
 class WorkMaintenanceScheduler(
@@ -16,7 +17,7 @@ class WorkMaintenanceScheduler(
 
     override fun scheduleUpdateCheck(enabled: Boolean) {
         val workManager = WorkManager.getInstance(context)
-        if (!enabled) {
+        if (!enabled || BuildConfig.EDITION == "upload") {
             workManager.cancelUniqueWork(UpdateCheckWorker.UNIQUE_NAME)
             return
         }

@@ -17,6 +17,7 @@ import com.drdisagree.teledrive.presentation.settings.ExclusionsViewModel
 import com.drdisagree.teledrive.presentation.settings.SettingsViewModel
 import com.drdisagree.teledrive.presentation.transfers.TransfersViewModel
 import com.drdisagree.teledrive.presentation.trash.TrashViewModel
+import com.drdisagree.teledrive.presentation.upload.UploadViewModel
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
@@ -42,4 +43,5 @@ val sharedUiModule = module {
     viewModelOf(::ExclusionsViewModel)
     viewModelOf(::TransfersViewModel)
     viewModelOf(::TrashViewModel)
+    viewModelOf(::UploadViewModel)
 }

@@ -297,6 +297,8 @@
     <string name="home_saving_folder_changes">Thay đổi thư mục đang chờ</string>
     <string name="home_scan_now">Quét ngay</string>
     <string name="home_scanning">Đang quét…</string>
+    <string name="home_scanning_progress">Đang quét %1$d/%2$d tệp…</string>
+    <string name="home_scanning_found">Đang quét… đã thấy %1$d tệp</string>
     <string name="home_sync_now">Đồng bộ ngay</string>
     <string name="home_section_favorites">Mục yêu thích</string>
     <string name="home_see_all">Xem tất cả</string>
@@ -851,6 +853,7 @@
     <string name="settings_link_previews">Xem trước liên kết</string>
     <string name="settings_link_previews_subtitle">Telegram lấy tiêu đề và hình ảnh cho các liên kết đã lưu</string>
     <string name="settings_parallel_transfers">Số tệp truyền cùng lúc</string>
+    <string name="settings_parallel_parts">Số phần song song mỗi tệp</string>
     <string name="settings_proxy">Proxy</string>
     <string name="settings_proxy_subtitle">Kết nối Telegram ở nơi bị chặn</string>
     <string name="settings_retry_attempts">Số lần thử lại</string>
@@ -992,6 +995,7 @@
 
     <!-- Snackbar messages -->
     <string name="message_backing_up_new_folder">Đang sao lưu thư mục mới</string>
+    <string name="message_scanning_new_folder">Đang quét thư mục mới…</string>
     <string name="message_cache_cleared">Đã xóa bộ nhớ đệm</string>
     <string name="message_created_drive">Đã tạo %1$s</string>
     <string name="message_download_queued">Đã thêm vào hàng chờ tải xuống</string>
@@ -1150,4 +1154,36 @@
         <item>Cầu vồng</item>
         <item>Salad trái cây</item>
     </string-array>
+
+    <!-- Upload-only app -->
+    <string name="upload_title">TeleDrive Upload</string>
+    <string name="upload_pick_files">Chọn tệp</string>
+    <string name="upload_pick_hint">Tệp sẽ được tải lên ổ đĩa đang mở. Bạn cũng có thể chia sẻ tệp tới ứng dụng này để tải lên ngay.</string>
+    <string name="upload_tab_upload">Tải lên</string>
+    <string name="upload_tab_transfers">Truyền tệp</string>
+    <string name="upload_tab_settings">Cài đặt</string>
+    <string name="upload_recent_title">Tải lên gần đây</string>
+    <string name="upload_no_uploads">Chưa có tệp tải lên. Hãy chọn tệp hoặc chia sẻ tệp tới TeleDrive Upload.</string>
+    <string name="upload_guard_title">Ổ đĩa mã hóa cần khóa</string>
+    <string name="upload_guard_body">Ổ đĩa này đã có tệp được mã hóa nhưng thiết bị chưa có khóa. Hãy khôi phục khóa để tiếp tục tải lên có mã hóa.</string>
+    <string name="upload_guard_restore_key">Khôi phục khóa</string>
+    <string name="upload_guard_bypass">Tải lên không mã hóa</string>
+    <string name="upload_guard_bypass_title">Tải lên không mã hóa?</string>
+    <string name="upload_guard_bypass_message">Tệp mới sẽ được tải lên không mã hóa. Bất kỳ ai truy cập được ổ đĩa này đều có thể đọc chúng. Bạn có thể khôi phục khóa sau để bật lại mã hóa.</string>
+    <string name="upload_guard_bypass_confirm">Tải lên không mã hóa</string>
+    <string name="upload_guard_bypassed">Tệp tải lên sẽ không được mã hóa cho ổ đĩa này</string>
+    <string name="upload_guard_bypass_active">Mã hóa đang tắt cho ổ đĩa này vì bạn đã bỏ qua khi chưa có khóa. Hãy khôi phục khóa để mã hóa tệp tải lên trở lại.</string>
+    <string name="upload_summary_drive">Dung lượng ổ đĩa</string>
+    <string name="upload_summary_files">%1$s · %2$d tệp</string>
+    <string name="upload_settings_title">Cài đặt tải lên</string>
+    <string name="upload_settings_drive_network">Ổ đĩa &amp; mạng</string>
+    <string name="upload_settings_drive_management">Ổ đĩa</string>
+    <string name="upload_settings_drive_management_summary">Chuyển, đổi tên hoặc thêm ổ đĩa Telegram</string>
+    <string name="upload_settings_proxy">Proxy</string>
+    <string name="upload_settings_proxy_summary">Cài đặt kết nối Telegram</string>
+    <string name="upload_settings_appearance">Giao diện</string>
+    <string name="upload_backup_progress">%1$d trên %2$d tệp</string>
+    <string name="upload_encryption_on">Tải lên có mã hóa</string>
+    <string name="upload_encryption_off">Tải lên không mã hóa</string>
+    <string name="upload_home_ready">Sẵn sàng tải lên</string>
 </resources>

@@ -467,7 +467,7 @@ class StreamCrypto {
         private const val AAD_LENGTH = 9
         private const val TAG_BITS = 128
         private const val TAG_BYTES = 16
-        private const val MAX_PARALLEL_WORKERS = 4
+        internal const val MAX_PARALLEL_WORKERS = 8
         private const val WORKER_KEEP_ALIVE_SECONDS = 30L
 
         private val workerCounter = AtomicInteger(1)

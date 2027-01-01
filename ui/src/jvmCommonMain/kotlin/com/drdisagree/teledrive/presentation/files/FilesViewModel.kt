@@ -9,8 +9,6 @@ import androidx.paging.cachedIn
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.FileImporter
-import com.drdisagree.teledrive.core.files.ImportSource
-import com.drdisagree.teledrive.core.files.ImportedFile
 import com.drdisagree.teledrive.core.files.MergedFolders
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.PendingShare
@@ -45,16 +43,6 @@ import com.drdisagree.teledrive.resources.files_channel_added
 import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
 import com.drdisagree.teledrive.resources.files_cut_count
-import com.drdisagree.teledrive.resources.files_import_copied
-import com.drdisagree.teledrive.resources.files_import_duplicates
-import com.drdisagree.teledrive.resources.files_import_failed
-import com.drdisagree.teledrive.resources.files_import_preparing
-import com.drdisagree.teledrive.resources.files_import_restored
-import com.drdisagree.teledrive.resources.files_import_uploading
-import com.drdisagree.teledrive.resources.files_import_uploading_copied
-import com.drdisagree.teledrive.resources.files_import_uploading_duplicates
-import com.drdisagree.teledrive.resources.files_import_uploading_failed
-import com.drdisagree.teledrive.resources.files_import_uploading_restored
 import com.drdisagree.teledrive.resources.files_kept_offline_copies
 import com.drdisagree.teledrive.resources.files_moving_to_trash
 import com.drdisagree.teledrive.resources.files_queued_for_download
@@ -92,7 +80,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -800,10 +787,20 @@ class FilesViewModel(
 
     val sharedUris: StateFlow<List<String>> = pendingShare.uris
 
-    fun acceptShare(uris: List<String>, target: String?) {
-        pendingShare.clear()
-        importAndUpload(uris, target)
-    }
+    // Declared after _messages so the coordinator's callback sees the initialized flow.
+    private val imports = FileImportCoordinator(
+        fileImporter = fileImporter,
+        fileRepository = fileRepository,
+        trashRepository = trashRepository,
+        transferRepository = transferRepository,
+        pendingShare = pendingShare,
+        onMessage = { _messages.tryEmit(it) }
+    )
+
+    val folderConflict: StateFlow<FolderConflict?> = imports.folderConflict
+    val fileConflict: StateFlow<FileConflict?> = imports.fileConflict
+
+    fun acceptShare(uris: List<String>, target: String?) = imports.acceptShare(uris, target)
 
     fun dismissShare() = pendingShare.clear()
 
@@ -813,217 +810,26 @@ class FilesViewModel(
      */
     private val importScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _folderConflict = MutableStateFlow<FolderConflict?>(null)
-    val folderConflict: StateFlow<FolderConflict?> = _folderConflict.asStateFlow()
+    fun importAndUpload(uris: List<String>, target: String? = folderId) =
+        imports.importAndUpload(uris, target)
 
-    fun importAndUpload(uris: List<String>, target: String? = folderId) {
-        if (uris.isEmpty()) return
+    fun mergeIntoExistingFolders() = imports.mergeIntoExistingFolders()
 
-        importScope.launch {
-            val sources = uris.flatMap { uri -> fileImporter.expand(uri) }
-            val existing = fileRepository.folderNamesIn(target)
-            val clashes = sources
-                .mapNotNull { it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty) }
-                .distinct()
-                .filter { name -> existing.any { it.equals(name, ignoreCase = true) } }
-            if (clashes.isEmpty()) {
-                runImport(sources, target)
-                return@launch
-            }
+    fun keepBothFolders() = imports.keepBothFolders()
 
-            val taken = existing.mapTo(mutableSetOf()) { it.lowercase() }
-            val renamed = clashes.associateWith { name ->
-                generateSequence(2) { it + 1 }
-                    .map { "$name ($it)" }
-                    .first { it.lowercase() !in taken }
-                    .also { taken += it.lowercase() }
-            }
+    fun resolveFolderConflicts(choices: List<FolderConflictChoice>) =
+        imports.resolveFolderConflicts(choices)
 
-            _folderConflict.value = FolderConflict(clashes, renamed, sources, target)
-        }
-    }
+    fun cancelFolderImport() = imports.cancelFolderImport()
 
-    fun mergeIntoExistingFolders() = resolveFolderConflict(FolderConflictChoice.MERGE)
+    fun replaceExistingFiles() = imports.replaceExistingFiles()
 
-    fun keepBothFolders() = resolveFolderConflict(FolderConflictChoice.KEEP_BOTH)
+    fun keepBothFiles() = imports.keepBothFiles()
 
-    private fun resolveFolderConflict(choice: FolderConflictChoice) {
-        val size = _folderConflict.value?.names?.size ?: return
-        resolveFolderConflicts(List(size) { choice })
-    }
+    fun resolveFileConflicts(choices: List<FileConflictChoice>) =
+        imports.resolveFileConflicts(choices)
 
-    fun resolveFolderConflicts(choices: List<FolderConflictChoice>) {
-        val conflict = _folderConflict.getAndUpdate { null } ?: return
-        val choiceOf = conflict.names.zip(choices).toMap()
-        val sources = conflict.sources.mapNotNull { source ->
-            val top = source.relativeFolder.substringBefore('/')
-            when (choiceOf[top]) {
-                FolderConflictChoice.SKIP -> null
-                FolderConflictChoice.KEEP_BOTH -> conflict.renamed[top]
-                    ?.let { source.copy(relativeFolder = it + source.relativeFolder.removePrefix(top)) }
-                    ?: source
-
-                FolderConflictChoice.MERGE, null -> source
-            }
-        }
-
-        if (sources.isEmpty()) return
-        importScope.launch { runImport(sources, conflict.target) }
-    }
-
-    fun cancelFolderImport() {
-        _folderConflict.value = null
-    }
-
-    private val _fileConflict = MutableStateFlow<FileConflict?>(null)
-    val fileConflict: StateFlow<FileConflict?> = _fileConflict.asStateFlow()
-
-    private suspend fun runImport(sources: List<ImportSource>, target: String?) {
-        _messages.tryEmit(UiText.Resource(Res.string.files_import_preparing))
-
-        var imported = 0
-        var restored = 0
-        var duplicates = 0
-        var copied = 0
-        var failed = 0
-        val clashes = mutableListOf<PendingImport>()
-
-        for (source in sources) {
-            val destination = fileRepository.resolveImportFolder(
-                source.relativeFolder,
-                target
-            )
-            val file = fileImporter.import(source.reference)
-            if (file == null) {
-                failed++
-                continue
-            }
-
-            val existing = fileRepository.findDuplicate(file.path)
-            if (existing != null) {
-                if (existing.folderId == destination) {
-                    duplicates++
-                } else if (fileRepository.copyFiles(listOf(existing.id), destination)
-                            is AppResult.Success
-                ) {
-                    copied++
-                } else {
-                    failed++
-                }
-                fileImporter.discard(file)
-                continue
-            }
-
-            val clashing = fileRepository.fileIdsNamed(destination, file.name)
-            if (clashing.isNotEmpty()) {
-                clashes += PendingImport(file, destination, clashing)
-                continue
-            }
-
-            when (uploadImported(file, destination)) {
-                ImportOutcome.IMPORTED -> imported++
-                ImportOutcome.RESTORED -> restored++
-                ImportOutcome.FAILED -> failed++
-            }
-        }
-
-        if (imported + restored + duplicates + copied + failed > 0) {
-            _messages.tryEmit(importSummary(imported, restored, duplicates, copied, failed))
-        }
-
-        if (clashes.isNotEmpty()) _fileConflict.value = FileConflict(clashes)
-    }
-
-    private suspend fun uploadImported(file: ImportedFile, destination: String?): ImportOutcome =
-        when (val result = fileRepository.importLocalFile(file.path, destination, file.name)) {
-            is AppResult.Success -> if (result.value.hasRemoteCopy) {
-                ImportOutcome.RESTORED
-            } else {
-                transferRepository.enqueueUpload(result.value.id)
-                ImportOutcome.IMPORTED
-            }
-
-            is AppResult.Failure -> {
-                fileImporter.discard(file)
-                ImportOutcome.FAILED
-            }
-        }
-
-    fun replaceExistingFiles() = resolveFileConflict(replace = true)
-
-    fun keepBothFiles() = resolveFileConflict(replace = false)
-
-    private fun resolveFileConflict(replace: Boolean) {
-        val size = _fileConflict.value?.pending?.size ?: return
-        val choice = if (replace) FileConflictChoice.REPLACE else FileConflictChoice.KEEP_BOTH
-        resolveFileConflicts(List(size) { choice })
-    }
-
-    fun resolveFileConflicts(choices: List<FileConflictChoice>) {
-        val conflict = _fileConflict.getAndUpdate { null } ?: return
-
-        importScope.launch {
-            val decided = conflict.pending.zip(choices)
-            decided.filter { it.second == FileConflictChoice.SKIP }
-                .forEach { (pending, _) -> fileImporter.discard(pending.file) }
-
-            val replaced = decided.filter { it.second == FileConflictChoice.REPLACE }
-                .flatMap { (pending, _) -> pending.clashingIds }
-                .distinct()
-            if (replaced.isNotEmpty()) trashRepository.moveFilesToTrash(replaced)
-
-            val outcomes = decided.filter { it.second != FileConflictChoice.SKIP }
-                .map { (pending, _) -> uploadImported(pending.file, pending.destination) }
-            if (outcomes.isEmpty()) return@launch
-
-            _messages.tryEmit(
-                importSummary(
-                    imported = outcomes.count { it == ImportOutcome.IMPORTED },
-                    restored = outcomes.count { it == ImportOutcome.RESTORED },
-                    duplicates = 0,
-                    copied = 0,
-                    failed = outcomes.count { it == ImportOutcome.FAILED }
-                )
-            )
-        }
-    }
-
-    fun cancelFileImport() {
-        val conflict = _fileConflict.getAndUpdate { null } ?: return
-        conflict.pending.forEach { fileImporter.discard(it.file) }
-    }
-
-    private fun importSummary(
-        imported: Int,
-        restored: Int,
-        duplicates: Int,
-        copied: Int,
-        failed: Int
-    ): UiText = when {
-        imported == 0 && restored == 0 && duplicates == 0 && copied > 0 ->
-            UiText.Resource(Res.string.files_import_copied, copied)
-
-        imported > 0 && copied > 0 ->
-            UiText.Resource(Res.string.files_import_uploading_copied, imported, copied)
-
-        imported == 0 && restored == 0 && duplicates > 0 ->
-            UiText.Resource(Res.string.files_import_duplicates, duplicates)
-
-        imported > 0 && duplicates > 0 ->
-            UiText.Resource(Res.string.files_import_uploading_duplicates, imported, duplicates)
-
-        imported == 0 && restored > 0 && failed == 0 ->
-            UiText.Resource(Res.string.files_import_restored, restored)
-
-        imported == 0 && restored == 0 ->
-            UiText.Resource(Res.string.files_import_failed)
-
-        restored > 0 && failed == 0 ->
-            UiText.Resource(Res.string.files_import_uploading_restored, imported, restored)
-
-        failed == 0 -> UiText.Resource(Res.string.files_import_uploading, imported)
-        else -> UiText.Resource(Res.string.files_import_uploading_failed, imported, failed)
-    }
+    fun cancelFileImport() = imports.cancelFileImport()
 
     fun editSelectedNote() {
         val fileId = selection.value.singleOrNull() ?: return

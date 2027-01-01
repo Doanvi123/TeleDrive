@@ -3,9 +3,14 @@ package com.drdisagree.teledrive.domain.repository
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.BackupSession
 import com.drdisagree.teledrive.domain.model.BackupTrigger
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 interface BackupRepository {
+
+    /** Progress of the folder scan while [startBackup] runs; idle when no scan is in progress. */
+    val scanProgress: StateFlow<BackupScanProgress>
 
     fun observeActiveSession(): Flow<BackupSession?>
 

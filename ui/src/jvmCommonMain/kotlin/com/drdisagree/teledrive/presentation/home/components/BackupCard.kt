@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.core.transfer.BackupScanProgress
 import com.drdisagree.teledrive.domain.model.BackupHold
 import com.drdisagree.teledrive.domain.model.BackupSessionStatus
 import com.drdisagree.teledrive.presentation.common.AgeBucket
@@ -75,6 +76,8 @@ import com.drdisagree.teledrive.resources.home_failed_count
 import com.drdisagree.teledrive.resources.home_not_backed_up_count
 import com.drdisagree.teledrive.resources.home_scan_now
 import com.drdisagree.teledrive.resources.home_scanning
+import com.drdisagree.teledrive.resources.home_scanning_found
+import com.drdisagree.teledrive.resources.home_scanning_progress
 import com.drdisagree.teledrive.resources.home_session_detail
 import com.drdisagree.teledrive.resources.home_session_progress
 import com.drdisagree.teledrive.resources.home_status_rebuilding
@@ -90,6 +93,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun BackupCard(
     state: HomeUiState,
     scanning: Boolean,
+    scanProgress: BackupScanProgress = BackupScanProgress(),
     onChooseFolders: () -> Unit,
     onScanNow: () -> Unit,
     onBackUpPending: () -> Unit,
@@ -343,7 +347,23 @@ internal fun BackupCard(
                         ) {
                             Text(
                                 when {
-                                    scanning -> stringResource(Res.string.home_scanning)
+                                    scanning -> when {
+                                        scanProgress.running && scanProgress.totalFiles > 0 ->
+                                            stringResource(
+                                                Res.string.home_scanning_progress,
+                                                scanProgress.scannedFiles,
+                                                scanProgress.totalFiles
+                                            )
+
+                                        scanProgress.running && scanProgress.scannedFiles > 0 ->
+                                            stringResource(
+                                                Res.string.home_scanning_found,
+                                                scanProgress.scannedFiles
+                                            )
+
+                                        else -> stringResource(Res.string.home_scanning)
+                                    }
+
                                     pending > 0 -> pluralStringResource(
                                         Res.plurals.home_back_up_pending,
                                         pending,

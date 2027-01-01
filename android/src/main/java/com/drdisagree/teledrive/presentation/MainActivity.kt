@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.drdisagree.teledrive.BuildConfig
 import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.core.media.PipController
@@ -27,6 +28,7 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.platform.LauncherIconSwitcher
 import com.drdisagree.teledrive.presentation.platform.ProvidePlatformActions
 import com.drdisagree.teledrive.presentation.platform.ProvideTvFocus
+import com.drdisagree.teledrive.presentation.upload.UploadOnlyApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -114,15 +116,21 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        val uploadEdition = BuildConfig.EDITION == "upload"
         val shared = sharedUris(intent)
         val sharedText = intent?.takeIf { it.action == Intent.ACTION_SEND }
             ?.getStringExtra(Intent.EXTRA_TEXT)
 
         pendingShare.offer(shared.map { it.toString() })
-        pendingShare.offerText(sharedText)
+        if (!uploadEdition) pendingShare.offerText(sharedText)
 
         destination.value = when {
             shared.isNotEmpty() -> AppNotifications.DESTINATION_FILES
+            uploadEdition -> destinationOf(intent)?.takeIf {
+                it == AppNotifications.DESTINATION_FILES ||
+                    it == AppNotifications.DESTINATION_TRANSFERS
+            }
+
             !sharedText.isNullOrBlank() -> AppNotifications.DESTINATION_NOTE
             else -> destinationOf(intent)
         }
@@ -161,17 +169,24 @@ class MainActivity : FragmentActivity() {
 
         applyWindowBackground()
         observeScreenshotProtection()
-        observeLauncherIcon()
+        if (BuildConfig.EDITION != "upload") observeLauncherIcon()
         handleIntent(intent)
 
         setContent {
             ProvideTvFocus {
                 ProvidePlatformActions {
-                    TeleDriveApp(
-                        pendingShare = pendingShare,
-                        notificationDestination = destination.collectAsStateWithLifecycle().value,
-                        onDestinationHandled = { destination.value = null }
-                    )
+                    if (BuildConfig.EDITION == "upload") {
+                        UploadOnlyApp(
+                            notificationDestination = destination.collectAsStateWithLifecycle().value,
+                            onDestinationHandled = { destination.value = null }
+                        )
+                    } else {
+                        TeleDriveApp(
+                            pendingShare = pendingShare,
+                            notificationDestination = destination.collectAsStateWithLifecycle().value,
+                            onDestinationHandled = { destination.value = null }
+                        )
+                    }
                 }
             }
         }

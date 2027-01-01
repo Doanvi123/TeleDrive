@@ -14,6 +14,7 @@ import com.drdisagree.teledrive.core.transfer.MissingSourceCleaner
 import com.drdisagree.teledrive.core.transfer.TransferScheduler
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.TransferDao
+import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.TransferEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -243,7 +244,7 @@ class TransferRepositoryImpl(
                 if (entity.localPath == null) continue
 
                 val scratch = if (driveKeys.encryptsUploads(entity.chatId ?: prefs.storageChatId)) {
-                    minOf(entity.sizeBytes, FileParts.PART_SIZE)
+                    uploadScratchBytes(entity)
                 } else {
                     0
                 }
@@ -306,7 +307,7 @@ class TransferRepositoryImpl(
         val limits = currentLimits()
         val prefs = settingsRepository.preferences.first()
         val scratch = if (driveKeys.encryptsUploads(entity.chatId ?: prefs.storageChatId)) {
-            minOf(entity.sizeBytes, FileParts.PART_SIZE)
+            uploadScratchBytes(entity)
         } else {
             0
         }
@@ -494,5 +495,16 @@ class TransferRepositoryImpl(
         private const val TAG = "TransferRepository"
         private const val STORAGE_MARGIN = 100L * 1024 * 1024
         private const val SQL_BATCH = 500
+
+        /** Sealing needs scratch for one chunk, sized by the chunking chosen for this file. */
+        internal fun uploadScratchBytes(entity: FileEntity): Long {
+            val partSize = entity.partSizeBytes
+                ?: if (entity.partCount > 1) {
+                    FileParts.LEGACY_PART_SIZE
+                } else {
+                    FileParts.DEFAULT_PART_SIZE
+                }
+            return minOf(entity.sizeBytes, partSize)
+        }
     }
 }

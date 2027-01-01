@@ -851,7 +851,10 @@ class SyncRepositoryImpl(
         } else if (manifest != null && damagedSplitCount != null &&
             manifest.fileId !in known.firstPartStored
         ) {
-            recordPart(document, FileParts.asFirstPart(manifest, damagedSplitCount))
+            recordPart(
+                document,
+                FileParts.asFirstPart(manifest, damagedSplitCount, FileParts.LEGACY_PART_SIZE)
+            )
         }
 
         val queueCaptionRepair = manifest != null && damagedSplitCount != null &&
@@ -952,7 +955,8 @@ class SyncRepositoryImpl(
             } else {
                 existing?.manifestExtra
             },
-            remoteBase = manifest?.let { FileBase.of(it).toText() } ?: existing?.remoteBase
+            remoteBase = manifest?.let { FileBase.of(it).toText() } ?: existing?.remoteBase,
+            partSizeBytes = resolvePartSizeBytes(manifest, existing, damagedSplitCount)
         )
 
         if (laterPart) {
@@ -995,6 +999,35 @@ class SyncRepositoryImpl(
                 ReconcileResult.UNCHANGED
             }
         }
+    }
+
+    /**
+     * A split file's chunk size comes from part 0's caption (`ps` is always a full chunk); damaged
+     * or legacy split files without a usable caption fall back to 512 MB, and later parts keep
+     * whatever part 0 already established.
+     */
+    private fun resolvePartSizeBytes(
+        manifest: RemoteFileManifest?,
+        existing: FileEntity?,
+        damagedSplitCount: Int?
+    ): Long? {
+        val split = damagedSplitCount != null ||
+                manifest?.isPart == true ||
+                (manifest == null && (existing?.partCount ?: 0) > 1)
+        if (!split) return existing?.partSizeBytes
+
+        if (manifest != null && manifest.isPart && manifest.partIndex == 0 &&
+            manifest.partCount > 1
+        ) {
+            val partSize = manifest.partSize
+            if (partSize in 1..FileParts.LEGACY_PART_SIZE &&
+                FileParts.countFor(manifest.sizeBytes, partSize) == manifest.partCount
+            ) {
+                return partSize
+            }
+        }
+
+        return existing?.partSizeBytes ?: FileParts.LEGACY_PART_SIZE
     }
 
     private fun FileEntity.keepingRemoteIdOf(existing: FileEntity): FileEntity =
