@@ -16,8 +16,10 @@ import com.drdisagree.teledrive.data.local.entity.FilePartEntity
 import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.data.remote.telegram.RemoteFileManifest
 import com.drdisagree.teledrive.data.repository.CountingScheduler
+import com.drdisagree.teledrive.data.repository.FakeSettings
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.testing.sharedKeyChannels
 import com.drdisagree.teledrive.testing.testDriveKeys
 import com.drdisagree.teledrive.testing.unused
@@ -59,6 +61,7 @@ class PartParallelUploadTest {
             override fun exists(name: String) = true
             override fun store(name: String, key: ByteArray) = Unit
         },
+        settings = FakeSettings(UserPreferences(encryptFiles = true)),
         channelDao = sharedKeyChannels(setOf(CHAT))
     )
     private val codec = ManifestCodec(StreamCrypto(), driveKeys)
